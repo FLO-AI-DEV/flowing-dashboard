@@ -152,9 +152,35 @@ export function Carton({ logo, tx = 0, ty = 0, tone = 1, label = null }: { logo:
   );
 }
 
+/** A whole carton in CSS 3D: the printed front, the taped top flaps, two sides, the back and the bottom, each cut
+ *  from the same kraft board and lit differently, so it reads as a solid box from any angle while it tumbles. */
+export function Carton3D({ w, h, d, logo, tx = 0, ty = 0, tone = 1, label = null, style }: { w: number; h: number; d: number; logo: string; tx?: number; ty?: number; tone?: number; label?: "left" | "right" | null; style?: React.CSSProperties }) {
+  const vars = { "--w": `${w}px`, "--h": `${h}px`, "--d": `${d}px`, "--tx": `${tx}px`, "--ty": `${ty}px`, "--tone": tone, ...style } as React.CSSProperties;
+  return (
+    <div className="c3" style={vars}>
+      <div className="c3-face c3-back" />
+      <div className="c3-face c3-bottom" />
+      <div className="c3-face c3-left">
+        <span className="c3-edge" />
+      </div>
+      <div className="c3-face c3-right">
+        <span className="c3-edge" />
+      </div>
+      <div className="c3-face c3-top">
+        <span className="c3-flap-seam" />
+        <span className="c3-top-tape" />
+      </div>
+      <div className="c3-face c3-front carton">
+        <Carton logo={logo} tx={tx} ty={ty} label={label} />
+      </div>
+    </div>
+  );
+}
+
 function BoxRain({ fast, onCovered, onDone }: { fast: boolean; onCovered: () => void; onDone: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   const [{ w, h, boxes }] = useState(() => layout(window.innerWidth, window.innerHeight));
+  const d = Math.round(h * 0.72);
   const cb = useRef({ onCovered, onDone });
   cb.current = { onCovered, onDone };
 
@@ -162,40 +188,50 @@ function BoxRain({ fast, onCovered, onDone }: { fast: boolean; onCovered: () => 
     const el = root.current!;
     const items = gsap.utils.toArray<HTMLElement>(".rain-box", el);
     const vh = window.innerHeight;
-    const k = fast ? 0.75 : 1;
+    const rnd = gsap.utils.random;
+    const k = fast ? 0.8 : 1;
     const ctx = gsap.context(() => {
       const tl = gsap.timeline();
+      let landed = 0;
       items.forEach((b, i) => {
         const box = boxes[i];
-        const at = (box.row * 0.14 + Math.random() * 0.26) * k;
-        const fall = (0.78 + Math.random() * 0.2) * k;
-        tl.fromTo(b, { y: -(box.y + h * 1.8 + Math.random() * vh * 0.35), rotation: gsap.utils.random(-24, 24) }, { y: 0, rotation: box.tilt, duration: fall, ease: "power2.in" }, at)
-          // the thud: cardboard gives a little as it lands on the carton below, then settles
-          .to(b, { scaleY: 0.94, scaleX: 1.025, duration: 0.1, ease: "power1.out", transformOrigin: "50% 100%" }, at + fall)
-          .to(b, { scaleY: 1, scaleX: 1, duration: 0.6, ease: "elastic.out(1, 0.5)" }, at + fall + 0.1);
+        const at = (box.row * 0.1 + Math.random() * 0.2) * k;
+        const fall = (0.62 + Math.random() * 0.14) * k;
+        landed = Math.max(landed, at + fall);
+        // each carton tumbles in 3D on the way down and lands square on the one below
+        tl.fromTo(b, { y: -(box.y + h * 2 + Math.random() * vh * 0.3) }, { y: 0, duration: fall, ease: "power2.in" }, at)
+          .fromTo(b, { rotationX: rnd(-75, 75), rotationY: rnd(-80, 80), rotation: rnd(-25, 25) }, { rotationX: 0, rotationY: 0, rotation: box.tilt, duration: fall, ease: "power1.inOut" }, at)
+          // the thud: the board gives a little, then settles
+          .to(b, { scaleY: 0.95, scaleX: 1.02, duration: 0.08, ease: "power1.out", transformOrigin: "50% 100%" }, at + fall)
+          .to(b, { scaleY: 1, scaleX: 1, duration: 0.45, ease: "elastic.out(1, 0.55)" }, at + fall + 0.08);
       });
-      // a backdrop behind the pile, so the gaps between boxes never show the page being swapped
-      tl.to(".rain-back", { opacity: 1, duration: 0.4, ease: "power1.in" }, ">-0.6");
-      tl.add(() => cb.current.onCovered(), "+=0.05");
-      // let the new page paint under the pile before it falls away
-      tl.to({}, { duration: 0.5 });
-      tl.addLabel("drop");
-      tl.to(".rain-back", { opacity: 0, duration: 0.5, ease: "power1.out" }, "drop");
+      // a backdrop behind the pile, so the gaps between cartons never show the page being swapped
+      tl.to(".rain-back", { opacity: 1, duration: 0.3, ease: "power1.in" }, landed - 0.35);
+      // swap the page the moment the last carton lands, then clear straight away
+      tl.add(() => cb.current.onCovered(), landed);
+      tl.addLabel("drop", landed + 0.12);
+      tl.to(".rain-back", { opacity: 0, duration: 0.3, ease: "power1.out" }, "drop");
       items.forEach((b, i) => {
         const box = boxes[i];
-        tl.to(b, { y: `+=${vh + h * 2}`, rotation: gsap.utils.random(-40, 40), x: `+=${gsap.utils.random(-60, 60)}`, duration: (0.95 + Math.random() * 0.3) * k, ease: "power2.in" }, `drop+=${(box.row * 0.075 + Math.random() * 0.18) * k}`);
+        tl.to(
+          b,
+          { y: `+=${vh + h * 2.5}`, x: `+=${rnd(-80, 80)}`, rotationX: rnd(-70, 70), rotationY: rnd(-60, 60), rotation: rnd(-35, 35), duration: (0.62 + Math.random() * 0.2) * k, ease: "power2.in" },
+          `drop+=${(box.row * 0.04 + Math.random() * 0.1) * k}`,
+        );
       });
       tl.add(() => cb.current.onDone());
     }, el);
     return () => ctx.revert();
   }, [boxes, h, fast]);
 
+  const mid = window.innerWidth / 2;
   return (
     <div className="box-rain" ref={root} aria-hidden="true">
       <div className="rain-back" />
       {boxes.map((b, i) => (
-        <div key={i} className="rain-box carton" style={{ left: b.x, top: b.y, width: w, height: h }}>
-          <Carton logo={b.logo} tx={b.tx} ty={b.ty} tone={b.tone} label={b.label} />
+        // higher rows and cartons nearer the middle are drawn in front: that is how the sides overlap in perspective
+        <div key={i} className="rain-box" style={{ left: b.x, top: b.y, width: w, height: h, zIndex: b.row * 1000 + 900 - Math.round(Math.abs(b.x + w / 2 - mid) / 4) }}>
+          <Carton3D w={w} h={h} d={d} logo={b.logo} tx={b.tx} ty={b.ty} tone={b.tone} label={b.label} />
         </div>
       ))}
     </div>

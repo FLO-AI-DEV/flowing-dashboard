@@ -17,7 +17,7 @@ import { useDashboard, useStatus } from "../api/hooks";
 import type { ClientsData, EnquiriesData, HomeData, Kpi, PoOverview, StatusData } from "../api/types";
 import { ago, fmtKpi } from "../lib/format";
 import { useTheme } from "../lib/theme";
-import { Carton, useBoxRain } from "./BoxRain";
+import { Carton3D, useBoxRain } from "./BoxRain";
 import { FlowingHero } from "./FlowingHero";
 import { LABELS, markEntered } from "./labels";
 import { LogoMark } from "./LogoMark";
@@ -168,7 +168,9 @@ function countUp(el: HTMLElement | null) {
   const o = { v: 0 };
   const show = () => (el.textContent = fmtKpi(fmt === "int" || fmt === "inr" ? Math.round(o.v) : o.v, fmt).value);
   show();
-  gsap.to(o, { v: target, duration: 2.2, ease: "expo.out", onUpdate: show });
+  // started on the next frame, outside whichever GSAP context fired this, so reverting that context (a re-render,
+  // React's dev double-mount) can never cancel the count halfway and leave a 0 on screen
+  requestAnimationFrame(() => gsap.to(o, { v: target, duration: 2.2, ease: "expo.out", onUpdate: show }));
 }
 
 function arrive(stop: HTMLElement) {
@@ -269,7 +271,7 @@ export default function Landing({ ready = true }: { ready?: boolean }) {
           ScrollTrigger.create({
             trigger: s,
             containerAnimation: slide,
-            start: "left 31%",
+            start: "left 28%", // just past the carton (at 30%), so the first stop arrives on the first scroll, not on load
             onEnter: () => arrive(s),
             onLeaveBack: () => s.classList.remove("on"),
           });
@@ -440,8 +442,8 @@ export default function Landing({ ready = true }: { ready?: boolean }) {
             <div className="route-line" aria-hidden="true">
               <span className="route-progress" />
             </div>
-            <div className="route-carton carton" aria-hidden="true">
-              <Carton logo="export" />
+            <div className="route-carton" aria-hidden="true">
+              <Carton3D w={88} h={67} d={54} logo="export" style={{ transform: "rotateX(-16deg) rotateY(-30deg)" }} />
             </div>
             <ol className="route-track">
               {stops.map((s, i) => {

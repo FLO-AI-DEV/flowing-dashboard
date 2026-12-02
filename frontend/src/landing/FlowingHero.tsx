@@ -1,13 +1,13 @@
-import { AtSign, Globe, Heart, MessageCircle, Plane, Send, Share2, Ship, ThumbsUp, type LucideIcon } from "lucide-react";
+import { Compass, Earth, Globe, Landmark, Map as MapIcon, MapPin, Navigation, Plane, Ship, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { gsap, reduced, useGSAP } from "./motion";
 
 /*
   The big FLOWING of the landing page, built letter by letter before it settles into plain type:
     F  from numbers that fly in and scramble until they land (the dashboard is numbers first)
-    L  from cardboard boxes, stamped with the FLO mark, that drop and stack (dispatch)
+    L  from 3D cardboard cartons, stamped with the FLO mark, that drop and stack (dispatch)
     O  from clients, who spiral in and close the ring (customers)
-    WING  from likes, messages, shares, planes and ships that sweep in from the right (social and export)
+    WING  from currencies, country codes, globes, maps, pins, planes and ships that fly in along trade routes (export)
   Each letter turns into solid type as soon as its pieces have landed. Positions come from the real glyphs: every
   letter is drawn once on a canvas, fattened a little so the hairlines of the serif hold pieces too, and sampled on a
   grid. Everything lives in one SVG, so it scales with the page.
@@ -22,23 +22,26 @@ const SLOW = 1.3;
 const FAMILY = '"Bodoni Moda Variable", "Bodoni Moda", Didot, Georgia, serif';
 const FONT = `${WEIGHT} ${SIZE}px ${FAMILY}`;
 
-type Kind = "num" | "box" | "person" | "social";
-const KIND_OF = (i: number): Kind => (i === 0 ? "num" : i === 1 ? "box" : i === 2 ? "person" : "social");
+type Kind = "num" | "box" | "person" | "world";
+const KIND_OF = (i: number): Kind => (i === 0 ? "num" : i === 1 ? "box" : i === 2 ? "person" : "world");
 // grid step and how far the glyph is fattened, per kind (font units)
-const STEP: Record<Kind, number> = { num: 8.5, box: 15, person: 13, social: 13 };
-const GROW: Record<Kind, number> = { num: 4, box: 6, person: 5, social: 5 };
+const STEP: Record<Kind, number> = { num: 8.5, box: 15, person: 13, world: 13 };
+const GROW: Record<Kind, number> = { num: 4, box: 6, person: 5, world: 5 };
 
-const SOCIAL: { icon: LucideIcon; tone: string }[] = [
-  { icon: Heart, tone: "rose" },
-  { icon: ThumbsUp, tone: "accent" },
-  { icon: MessageCircle, tone: "brand" },
-  { icon: Share2, tone: "accent" },
-  { icon: AtSign, tone: "brand" },
-  { icon: Send, tone: "accent" },
-  { icon: Globe, tone: "brand" },
-  { icon: Plane, tone: "accent" },
-  { icon: Ship, tone: "brand" },
-];
+// the export world: where the cartons go and what they are paid in
+const WORLD_ICONS: LucideIcon[] = [Globe, Earth, MapIcon, MapPin, Plane, Ship, Compass, Navigation, Landmark];
+const CURRENCIES = ["$", "€", "£", "¥", "₹", "₩", "₽", "₺", "฿", "₣", "₫", "₱"];
+const COUNTRIES = ["IN", "US", "UK", "AE", "FR", "DE", "SG", "JP", "AU", "CA", "IT", "SA", "NL", "ZA", "BD", "NP"];
+
+type WorldPiece = { type: "icon"; icon: LucideIcon; tone: string } | { type: "cur"; ch: string; tone: string } | { type: "code"; code: string };
+
+function worldPiece(seed: number): WorldPiece {
+  const n = Math.floor(seed * 1000);
+  const tone = n % 3 === 0 ? "gold" : n % 3 === 1 ? "accent" : "brand";
+  if (seed < 0.4) return { type: "icon", icon: WORLD_ICONS[n % WORLD_ICONS.length], tone };
+  if (seed < 0.75) return { type: "cur", ch: CURRENCIES[n % CURRENCIES.length], tone };
+  return { type: "code", code: COUNTRIES[n % COUNTRIES.length] };
+}
 
 interface Glyph {
   ch: string;
@@ -155,7 +158,7 @@ function build(geo: Geo, scaleStep: number): Part[] {
         p.start = 1.5 + (((ang + Math.PI * 1.5) % (Math.PI * 2)) / (Math.PI * 2)) * 0.8 + rnd(0, 0.15);
         p.dur = rnd(1, 1.25);
       } else {
-        // social signals and shipments sweep in from the right, letter after letter
+        // money, countries and routes fly in from the right along arcs, like flights landing, letter after letter
         p.fx = tx + rnd(240, 560);
         p.fy = ty + rnd(-320, 220);
         p.fr = rnd(-60, 60);
@@ -326,24 +329,23 @@ export function FlowingHero({ play, onBuilt }: { play: boolean; onBuilt?: () => 
     <div className="flowing-hero" style={{ aspectRatio: `${vw} / ${vh}` }} aria-hidden="true">
       <svg ref={svg} viewBox={`${vx} ${vy} ${vw} ${vh}`} className="fw-svg">
         <defs>
-          <clipPath id="fw-box-clip">
-            <rect x="0.5" y="0.5" width="19" height="19" rx="0.9" />
-          </clipPath>
-          <linearGradient id="fw-box-light" x1="0" y1="0" x2="0.4" y2="1">
-            <stop offset="0" stopColor="#fff2dc" stopOpacity="0.22" />
-            <stop offset="0.45" stopColor="#fff2dc" stopOpacity="0" />
-            <stop offset="1" stopColor="#2d1905" stopOpacity="0.32" />
-          </linearGradient>
+          <pattern id="fw-kraft-pat" patternUnits="userSpaceOnUse" width="48" height="48">
+            <image href="/brand/box/kraft.jpg" width="48" height="48" />
+          </pattern>
           <symbol id="fw-box" viewBox="0 0 20 20">
-            <g clipPath="url(#fw-box-clip)">
-              <rect width="20" height="20" className="fw-kraft" />
-              <image href="/brand/box/kraft.jpg" x="-4" y="-4" width="40" height="40" preserveAspectRatio="xMidYMid slice" />
-              <path d="M0 1.6 H20" className="fw-seam" />
-              <image href="/brand/box/tape.png" x="8.2" y="-0.5" width="3.6" height="7" preserveAspectRatio="none" />
-              <image href="/brand/flo-letters-navy.png" x="4.5" y="9" width="11" height="4" preserveAspectRatio="xMidYMid meet" opacity="0.8" style={{ mixBlendMode: "multiply" }} />
-              <rect width="20" height="20" fill="url(#fw-box-light)" />
-            </g>
-            <rect x="0.5" y="0.5" width="19" height="19" rx="0.9" className="fw-edge" />
+            {/* front */}
+            <path d="M0 6 H14 V20 H0 Z" fill="url(#fw-kraft-pat)" />
+            <path d="M0 6 H14 V20 H0 Z" className="fw-shade-front" />
+            {/* top, lit */}
+            <path d="M0 6 L6 0 H20 L14 6 Z" fill="url(#fw-kraft-pat)" />
+            <path d="M0 6 L6 0 H20 L14 6 Z" className="fw-shade-top" />
+            {/* side, in shadow */}
+            <path d="M14 6 L20 0 V14 L14 20 Z" fill="url(#fw-kraft-pat)" />
+            <path d="M14 6 L20 0 V14 L14 20 Z" className="fw-shade-side" />
+            {/* tape along the flap seam and down the front */}
+            <path d="M5.8 6 L11.8 0 H14.2 L8.2 6 Z M5.8 6 H8.2 V9.6 H5.8 Z" className="fw-tape" />
+            <image href="/brand/flo-letters-navy.png" x="2" y="11.4" width="10" height="3.7" preserveAspectRatio="xMidYMid meet" opacity="0.8" style={{ mixBlendMode: "multiply" }} />
+            <path d="M0 6 H14 V20 H0 Z M0 6 L6 0 H20 L14 6 M14 6 L20 0 V14 L14 20" className="fw-edge" />
           </symbol>
           <symbol id="fw-person" viewBox="0 0 20 20">
             <circle cx="10" cy="6.4" r="4.2" />
@@ -392,11 +394,28 @@ export function FlowingHero({ play, onBuilt }: { play: boolean; onBuilt?: () => 
                   <use href="#fw-person" x={-s * 0.5} y={-s * 0.5} width={s} height={s} />
                 </g>
               );
-            const so = SOCIAL[Math.floor(p.seed * SOCIAL.length)];
-            const Icon = so.icon;
+            const wp = worldPiece(p.seed);
+            if (wp.type === "cur")
+              return (
+                <g key={i} ref={ref} opacity="0" className={`fw-world cur ${wp.tone}`}>
+                  <text textAnchor="middle" dominantBaseline="central" fontSize={s * 1.15}>
+                    {wp.ch}
+                  </text>
+                </g>
+              );
+            if (wp.type === "code")
+              return (
+                <g key={i} ref={ref} opacity="0" className="fw-world code">
+                  <rect x={-s * 0.62} y={-s * 0.38} width={s * 1.24} height={s * 0.76} rx={s * 0.18} />
+                  <text textAnchor="middle" dominantBaseline="central" fontSize={s * 0.5}>
+                    {wp.code}
+                  </text>
+                </g>
+              );
+            const Icon = wp.icon;
             return (
-              <g key={i} ref={ref} opacity="0" className={`fw-social ${so.tone}`}>
-                <Icon x={-s * 0.5} y={-s * 0.5} width={s} height={s} strokeWidth={2.4} />
+              <g key={i} ref={ref} opacity="0" className={`fw-world ${wp.tone}`}>
+                <Icon x={-s * 0.5} y={-s * 0.5} width={s} height={s} strokeWidth={2.2} />
               </g>
             );
           })}
