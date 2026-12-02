@@ -363,7 +363,7 @@ export default function Landing({ ready = true }: { ready?: boolean }) {
         </h1>
         <div className="hero-copy">
           <p className="hero-line">Let the fashion flo.</p>
-          <p className="hero-sub">FLO India's own intelligence. Every order, client, payment and dispatch, read live from the sheets and answered in one place.</p>
+          <p className="hero-sub">FLO Wing's own intelligence. Every order, client, payment and dispatch, read live from the sheets and answered in one place.</p>
           <button className="w-btn primary hero-cta" onClick={() => open("/")} onPointerMove={magnet} onPointerLeave={unmagnet}>
             Open dashboard
             <ArrowRight aria-hidden="true" />
@@ -515,7 +515,7 @@ export default function Landing({ ready = true }: { ready?: boolean }) {
           Where modern style embraces timeless tradition.
         </h2>
         <div className="card house-card rv" onPointerMove={tilt} onPointerLeave={untilt}>
-          <h3>FLO India</h3>
+          <h3>FLO Wing</h3>
           <dl>
             <div>
               <dt>Founder</dt>
@@ -540,7 +540,7 @@ export default function Landing({ ready = true }: { ready?: boolean }) {
               <h2 id="foot-title" className="foot-line">
                 Let the fashion flo.
               </h2>
-              <p>FLO India's own intelligence: every order, client, payment and dispatch, read live from the sheets.</p>
+              <p>FLO Wing's own intelligence: every order, client, payment and dispatch, read live from the sheets.</p>
               <button className="foot-cta" onClick={() => open("/")}>
                 Open dashboard
                 <ArrowRight aria-hidden="true" />
@@ -572,7 +572,7 @@ export default function Landing({ ready = true }: { ready?: boolean }) {
               <div>
                 <h3>The house</h3>
                 <address>
-                  FLO India
+                  FLO Wing
                   <br />
                   S-4, Kartarpura Industrial Area
                   <br />
@@ -589,7 +589,7 @@ export default function Landing({ ready = true }: { ready?: boolean }) {
             </svg>
           </div>
           <div className="foot-row">
-            <span>© {new Date().getFullYear()} FLO India. All rights reserved.</span>
+            <span>© {new Date().getFullYear()} FLO Wing. All rights reserved.</span>
             <span>Internal system · a read-only view of the Flo-Wing Google Sheets</span>
             <button className="foot-top-btn" onClick={() => window.scrollTo({ top: 0, behavior: reduced() ? "auto" : "smooth" })}>
               Back to top

@@ -149,7 +149,7 @@ export function Carton({ logo, tx = 0, ty = 0, tone = 1, label = null }: { logo:
       </span>
       {label && (
         <span className={`ct-label ${label}`}>
-          <b>FLO INDIA</b>
+          <b>FLO WING</b>
           <i>JAIPUR → DISPATCH</i>
           <span className="ct-barcode" />
         </span>
