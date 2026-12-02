@@ -1,9 +1,10 @@
-import { Building2, ClipboardList, MessageCircleQuestion, IndianRupee, LayoutDashboard, Undo2, Menu, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Sun, Users, X } from "lucide-react";
+import { Building2, ClipboardList, House, MessageCircleQuestion, IndianRupee, LayoutDashboard, Undo2, Menu, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Sun, Users, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useFetchingReporter, useRefreshAll } from "../../api/hooks";
 import { useLive } from "../../lib/live";
 import { useTheme } from "../../lib/theme";
+import { useBoxRain } from "../../landing/BoxRain";
 import { Wordmark } from "../Brand";
 import { LiveStatus } from "./LiveStatus";
 
@@ -38,6 +39,7 @@ export function navCollapsed(): boolean {
 export function Shell({ children }: { children: ReactNode }) {
   useFetchingReporter();
   const { resolved, toggle } = useTheme();
+  const rain = useBoxRain();
   const [open, setOpen] = useState(false);
   const [rail, setRail] = useState(navCollapsed);
   const toggleRail = () =>
@@ -126,6 +128,9 @@ export function Shell({ children }: { children: ReactNode }) {
           <LiveStatus />
           <button className="btn ghost icon refresh" onClick={doRefresh} aria-label="Read the sheets again now" title="Read the sheets again now">
             <RefreshCw style={{ transition: "transform 500ms var(--ease-out)", transform: spinning ? "rotate(360deg)" : "none" }} />
+          </button>
+          <button className="btn ghost icon" onClick={() => rain.go("/welcome")} aria-label="Back to the Flo-Wing landing page" title="Back to the landing page">
+            <House />
           </button>
           <button className="btn ghost icon" onClick={toggle} aria-label={resolved === "dark" ? "Switch to light mode" : "Switch to dark mode"} title={resolved === "dark" ? "Light mode" : "Dark mode"}>
             {resolved === "dark" ? <Sun /> : <Moon />}

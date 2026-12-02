@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, getToken, setToken, tokenExpiry } from "./api/client";
 import { useHealth, useStatus } from "./api/hooks";
 import { Assistant } from "./components/assistant/Assistant";
@@ -7,6 +7,8 @@ import { Wordmark } from "./components/Brand";
 import { Preloader } from "./components/Preloader";
 import { Shell } from "./components/shell/Shell";
 import { PageSkeleton } from "./components/ui";
+import { BoxRainProvider } from "./landing/BoxRain";
+import { hasEntered, markEntered } from "./landing/labels";
 import Home from "./pages/Home";
 
 const Orders = lazy(() => import("./pages/Orders"));
@@ -15,6 +17,7 @@ const Clients = lazy(() => import("./pages/Clients"));
 const Enquiries = lazy(() => import("./pages/Enquiries"));
 const Payments = lazy(() => import("./pages/Payments"));
 const Returns = lazy(() => import("./pages/Returns"));
+const Landing = lazy(() => import("./landing/Landing"));
 
 function SignIn({ onDone }: { onDone: () => void }) {
   const [code, setCode] = useState("");
@@ -60,9 +63,44 @@ function introWanted(): boolean {
   }
 }
 
+function noIntroParam(): boolean {
+  return new URLSearchParams(window.location.search).has("nointro");
+}
+
+/** The landing page: the preloader hands over to it on the first visit of a session. */
+function Welcome() {
+  const status = useStatus();
+  const [loading, setLoading] = useState(introWanted);
+  const finish = () => {
+    try {
+      sessionStorage.setItem("flowing-intro", "1");
+    } catch {
+      /* ignore */
+    }
+    setLoading(false);
+  };
+  return (
+    <>
+      <Suspense fallback={null}>
+        <Landing ready={!loading} />
+      </Suspense>
+      {loading && <Preloader exit="page" status={status.data ?? (status.error ? ({ sources: {} } as never) : undefined)} onDone={finish} />}
+    </>
+  );
+}
+
+/** "/" opens the landing page until the person has opened the dashboard once this session. Links straight to a
+ *  page, and ?nointro (automated checks), go to the dashboard directly. */
+function Gate() {
+  const loc = useLocation();
+  if (loc.pathname === "/" && !hasEntered() && !noIntroParam()) return <Navigate to="/welcome" replace />;
+  return <Dashboard />;
+}
+
 function Dashboard() {
   const status = useStatus();
   const [loading, setLoading] = useState(introWanted);
+  useEffect(() => markEntered(), []);
   const finish = () => {
     try {
       sessionStorage.setItem("flowing-intro", "1");
@@ -137,5 +175,12 @@ export default function App() {
       />
     );
   }
-  return <Dashboard />;
+  return (
+    <BoxRainProvider>
+      <Routes>
+        <Route path="/welcome" element={<Welcome />} />
+        <Route path="*" element={<Gate />} />
+      </Routes>
+    </BoxRainProvider>
+  );
 }
