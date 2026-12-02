@@ -46,3 +46,6 @@ graphify-out/cache/
 graphify-out/.graphify_*
 graphify-out/.spec_path
 graphify-out/cost.json
+
+# Source logo PDFs (the site uses the PNGs cut from them in frontend/public/brand/labels)
+logos/
