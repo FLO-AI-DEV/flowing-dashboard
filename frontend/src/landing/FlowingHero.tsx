@@ -1,5 +1,5 @@
 import { Compass, Earth, Globe, Landmark, Map as MapIcon, MapPin, Navigation, Plane, Ship, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type SVGProps } from "react";
 import { gsap, reduced, useGSAP } from "./motion";
 
 /*
@@ -33,11 +33,25 @@ const WORLD_ICONS: LucideIcon[] = [Globe, Earth, MapIcon, MapPin, Plane, Ship, C
 const CURRENCIES = ["$", "€", "£", "¥", "₹", "₩", "₽", "₺", "฿", "₣", "₫", "₱"];
 const COUNTRIES = ["IN", "US", "UK", "AE", "FR", "DE", "SG", "JP", "AU", "CA", "IT", "SA", "NL", "ZA", "BD", "NP"];
 
-type WorldPiece = { type: "icon"; icon: LucideIcon; tone: string } | { type: "cur"; ch: string; tone: string } | { type: "code"; code: string };
+// lucide dropped its brand marks, so the Instagram glyph is drawn here in the same 24px stroke style
+const Instagram = (props: SVGProps<SVGSVGElement>) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" />
+    <circle cx="12" cy="12" r="4.3" />
+    <circle cx="17.4" cy="6.6" r="0.9" fill="#d62976" stroke="none" />
+  </svg>
+);
+
+type WorldPiece =
+  | { type: "icon"; icon: LucideIcon; tone: string }
+  | { type: "insta" }
+  | { type: "cur"; ch: string; tone: string }
+  | { type: "code"; code: string };
 
 function worldPiece(seed: number): WorldPiece {
   const n = Math.floor(seed * 1000);
   const tone = n % 3 === 0 ? "gold" : n % 3 === 1 ? "accent" : "brand";
+  if (seed < 0.12) return { type: "insta" };
   if (seed < 0.4) return { type: "icon", icon: WORLD_ICONS[n % WORLD_ICONS.length], tone };
   if (seed < 0.75) return { type: "cur", ch: CURRENCIES[n % CURRENCIES.length], tone };
   return { type: "code", code: COUNTRIES[n % COUNTRIES.length] };
@@ -329,6 +343,13 @@ export function FlowingHero({ play, onBuilt }: { play: boolean; onBuilt?: () => 
     <div className="flowing-hero" style={{ aspectRatio: `${vw} / ${vh}` }} aria-hidden="true">
       <svg ref={svg} viewBox={`${vx} ${vy} ${vw} ${vh}`} className="fw-svg">
         <defs>
+          <linearGradient id="fw-insta" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0" stopColor="#feda75" />
+            <stop offset="0.3" stopColor="#fa7e1e" />
+            <stop offset="0.55" stopColor="#d62976" />
+            <stop offset="0.8" stopColor="#962fbf" />
+            <stop offset="1" stopColor="#4f5bd5" />
+          </linearGradient>
           <pattern id="fw-kraft-pat" patternUnits="userSpaceOnUse" width="48" height="48">
             <image href="/brand/box/kraft.jpg" width="48" height="48" />
           </pattern>
@@ -410,6 +431,12 @@ export function FlowingHero({ play, onBuilt }: { play: boolean; onBuilt?: () => 
                   <text textAnchor="middle" dominantBaseline="central" fontSize={s * 0.5}>
                     {wp.code}
                   </text>
+                </g>
+              );
+            if (wp.type === "insta")
+              return (
+                <g key={i} ref={ref} opacity="0" className="fw-world insta">
+                  <Instagram x={-s * 0.5} y={-s * 0.5} width={s} height={s} strokeWidth={2.4} stroke="url(#fw-insta)" />
                 </g>
               );
             const Icon = wp.icon;

@@ -1034,7 +1034,19 @@
 .c3-front.carton {
   box-shadow:
     inset 0 1px 0 rgb(255 240 215 / 0.3),
-    inset 0 -2px 0 rgb(70 42 15 / 0.3);
+    inset 0 -2px 0 rgb(70 42 15 / 0.3),
+    inset 0 -14px 18px -10px rgb(30 15 0 / 0.35),
+    0 8px 12px rgb(15 8 0 / 0.5),
+    0 28px 44px -8px rgb(15 8 0 / 0.7);
+}
+/* the soft contact shadow each carton throws on the one below it */
+.rain-shadow {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(50% 50% at 50% 50%, rgb(10 5 0 / 0.92), rgb(10 5 0 / 0.5) 55%, transparent 100%);
+  filter: blur(7px);
+  will-change: transform, opacity;
 }
 /* the tape on the front starts at the very top edge, continuing from the lid */
 .c3 .ct-tape {
@@ -1072,9 +1084,10 @@
   right: 27%;
   top: 27%;
   aspect-ratio: 900 / 497;
-  background: #2a1c10;
-  opacity: 0.82;
-  mix-blend-mode: multiply;
+  /* FLO's own blue, in flexo ink */
+  background: #1a56c8;
+  opacity: 0.9;
+  mix-blend-mode: hard-light;
   -webkit-mask-size: contain;
   mask-size: contain;
   -webkit-mask-repeat: no-repeat;

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { LABELS, logoUrl } from "./labels";
 import { gsap, reduced } from "./motion";
@@ -90,6 +90,8 @@ interface Box {
   ty: number;
   tone: number;
   label: "left" | "right" | null;
+  /** how far in front of (+) or behind (-) the wall this carton sits, so the pile is staggered in depth */
+  z: number;
 }
 
 function layout(vw: number, vh: number): { w: number; h: number; boxes: Box[] } {
@@ -116,6 +118,11 @@ function layout(vw: number, vh: number): { w: number; h: number; boxes: Box[] } 
         ty: rnd(0, 700),
         tone: rnd(0.88, 1.06),
         label: lr < 0.4 ? "left" : null,
+        // most cartons sit on the wall; some are pushed back into the godown, a few stand proud toward the camera
+        z: (() => {
+          const d = Math.random();
+          return d < 0.28 ? rnd(-240, -140) : d < 0.78 ? rnd(-30, 30) : rnd(70, 150);
+        })(),
       });
     }
   }
@@ -187,6 +194,7 @@ function BoxRain({ fast, onCovered, onDone }: { fast: boolean; onCovered: () => 
   useEffect(() => {
     const el = root.current!;
     const items = gsap.utils.toArray<HTMLElement>(".rain-box", el);
+    const shadows = gsap.utils.toArray<HTMLElement>(".rain-shadow", el);
     const vh = window.innerHeight;
     const rnd = gsap.utils.random;
     const k = fast ? 0.8 : 1;
@@ -198,6 +206,9 @@ function BoxRain({ fast, onCovered, onDone }: { fast: boolean; onCovered: () => 
         const at = (box.row * 0.1 + Math.random() * 0.2) * k;
         const fall = (0.62 + Math.random() * 0.14) * k;
         landed = Math.max(landed, at + fall);
+        gsap.set([b, shadows[i]], { z: box.z });
+        // its shadow on whatever is below: wide and faint while it is high, tight and dark as it lands
+        tl.fromTo(shadows[i], { opacity: 0, scaleX: 1.7, scaleY: 2.2 }, { opacity: 1, scaleX: 1, scaleY: 1, duration: fall, ease: "power2.in" }, at);
         // each carton tumbles in 3D on the way down and lands square on the one below
         tl.fromTo(b, { y: -(box.y + h * 2 + Math.random() * vh * 0.3) }, { y: 0, duration: fall, ease: "power2.in" }, at)
           .fromTo(b, { rotationX: rnd(-75, 75), rotationY: rnd(-80, 80), rotation: rnd(-25, 25) }, { rotationX: 0, rotationY: 0, rotation: box.tilt, duration: fall, ease: "power1.inOut" }, at)
@@ -211,6 +222,7 @@ function BoxRain({ fast, onCovered, onDone }: { fast: boolean; onCovered: () => 
       tl.add(() => cb.current.onCovered(), landed);
       tl.addLabel("drop", landed + 0.12);
       tl.to(".rain-back", { opacity: 0, duration: 0.3, ease: "power1.out" }, "drop");
+      tl.to(shadows, { opacity: 0, duration: 0.2, ease: "power1.out" }, "drop");
       items.forEach((b, i) => {
         const box = boxes[i];
         tl.to(
@@ -228,12 +240,22 @@ function BoxRain({ fast, onCovered, onDone }: { fast: boolean; onCovered: () => 
   return (
     <div className="box-rain" ref={root} aria-hidden="true">
       <div className="rain-back" />
-      {boxes.map((b, i) => (
-        // higher rows and cartons nearer the middle are drawn in front: that is how the sides overlap in perspective
-        <div key={i} className="rain-box" style={{ left: b.x, top: b.y, width: w, height: h, zIndex: b.row * 1000 + 900 - Math.round(Math.abs(b.x + w / 2 - mid) / 4) }}>
-          <Carton3D w={w} h={h} d={d} logo={b.logo} tx={b.tx} ty={b.ty} tone={b.tone} label={b.label} />
-        </div>
-      ))}
+      {boxes.map((b, i) => {
+        // nearer cartons are drawn over farther ones; within a depth, higher rows and cartons nearer the middle
+        // come first: that is how the sides overlap in perspective
+        const layer = b.z < -100 ? 0 : b.z > 60 ? 2 : 1;
+        const z = layer * 100000 + b.row * 1000 + 900 - Math.round(Math.abs(b.x + w / 2 - mid) / 4);
+        // the far ones sit in the godown's gloom, the near ones catch more light
+        const tone = b.tone * (b.z < -100 ? 0.8 : b.z > 60 ? 1.06 : 1);
+        return (
+          <Fragment key={i}>
+            <div className="rain-shadow" style={{ left: b.x - w * 0.06, top: b.y + h * 0.82, width: w * 1.12, height: h * 0.42, zIndex: z - 1 }} />
+            <div className="rain-box" style={{ left: b.x, top: b.y, width: w, height: h, zIndex: z }}>
+              <Carton3D w={w} h={h} d={d} logo={b.logo} tx={b.tx} ty={b.ty} tone={tone} label={b.label} />
+            </div>
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
