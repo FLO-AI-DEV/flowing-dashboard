@@ -36,6 +36,7 @@ from .pages import PAGES
 log = logging.getLogger(__name__)
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+STREAM_API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
 DEFAULT_MODEL = "gemini-flash-lite-latest"
 FACT_PAGES = ["home", "orders", "payments", "po", "enquiries", "returns", "team", "clients",
               "vendors", "po_tracker", "bills_no_po", "purchase"]
@@ -228,6 +229,23 @@ def ungrounded(answer: str, sources: list[str]) -> list[str]:
     return missing
 
 
+_TABLE_WORDS = {"orders": "orders", "payments": "pending payments", "enquiries": "enquiries", "returns": "sales returns",
+                "vendor_visits": "vendor visits", "po_lines": "the PO tracker", "bills_no_po": "bills without PO",
+                "purchases": "purchases"}
+
+
+def _tool_status(call: dict) -> str:
+    """One short line for the chat window while a look-up runs."""
+    name, args = call.get("name", ""), call.get("args") or {}
+    if name == "query_table":
+        return f"Looking up {_TABLE_WORDS.get(str(args.get('table', '')), 'the data')}…"
+    if name == "search_rows":
+        return f"Searching for “{str(args.get('text', ''))[:40]}”…"
+    if name == "calculate":
+        return "Calculating…"
+    return "Looking it up…"
+
+
 class GeminiAnalyst:
     def __init__(self, api_key: str, model: str = DEFAULT_MODEL, timeout: float = 12.0, session=None,
                  tools: DataTools | None = None, deadline: float = DEADLINE):
@@ -260,6 +278,38 @@ class GeminiAnalyst:
         except Exception:  # noqa: BLE001
             return None
 
+    def _stream(self, body: dict, timeout: float, emit) -> dict | None:
+        """Like _post, but Gemini's words are passed to emit("delta", text) as they arrive. Returns the whole content."""
+        try:
+            r = self.session.post(STREAM_API.format(model=self.model), json=body, timeout=timeout, stream=True,
+                                  headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"})
+        except Exception as e:  # noqa: BLE001
+            log.warning("Gemini call failed: %s", type(e).__name__)
+            return None
+        if r.status_code != 200:
+            log.warning("Gemini returned %s", r.status_code)
+            r.close()
+            return None
+        parts: list = []
+        try:
+            for line in r.iter_lines(decode_unicode=True):
+                if not line or not line.startswith("data:"):
+                    continue
+                try:
+                    chunk = json.loads(line[5:])["candidates"][0].get("content", {}).get("parts") or []
+                except Exception:  # noqa: BLE001 - a chunk without content (e.g. the closing usage report)
+                    continue
+                for p in chunk:
+                    if isinstance(p, dict) and p.get("text") and "functionCall" not in p:
+                        emit("delta", p["text"])
+                    parts.append(p)
+        except Exception as e:  # noqa: BLE001 - connection dropped mid-answer
+            log.warning("Gemini stream broke: %s", type(e).__name__)
+            return None
+        finally:
+            r.close()
+        return {"parts": parts} if parts else None
+
     def _run_tool(self, call: dict) -> dict:
         name, args = call.get("name", ""), call.get("args") or {}
         try:
@@ -290,7 +340,9 @@ class GeminiAnalyst:
         parts.append("GLOSSARY:\n" + glossary_text())
         return "\n\n".join(parts)
 
-    def answer(self, question: str, facts: str, history: list[tuple[str, str]]) -> str | None:
+    def answer(self, question: str, facts: str, history: list[tuple[str, str]], emit=None) -> str | None:
+        """emit(kind, text), when given, receives progress as it happens: "status" (what is being looked up), "delta"
+        (words of the answer) and "reset" (drop the words shown so far: the answer is being checked and rewritten)."""
         started = time.monotonic()
         contents = []
         for q, a in history[-4:]:
@@ -306,11 +358,13 @@ class GeminiAnalyst:
             if left < 2:
                 log.warning("analyst ran out of time")
                 return None
-            content = self._post(body, min(self.timeout, left))
+            content = self._stream(body, min(self.timeout, left), emit) if emit else self._post(body, min(self.timeout, left))
             if not content:
                 return None
             parts = content.get("parts") or []
             calls = [p["functionCall"] for p in parts if isinstance(p, dict) and "functionCall" in p]
+            if calls and emit and any(isinstance(p, dict) and p.get("text") for p in parts):
+                emit("reset", "")                   # it said a few words before deciding to look something up
             if not calls:
                 text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
                 if not text:
@@ -318,6 +372,9 @@ class GeminiAnalyst:
                 missing = ungrounded(text, sources)
                 if missing and not checked:
                     checked = True                  # one more try, telling it which figures weren't found
+                    if emit:
+                        emit("reset", "")
+                        emit("status", "Checking the figures against the sheet…")
                     body["contents"].append({"role": "model", "parts": [{"text": text}]})
                     body["contents"].append({"role": "user", "parts": [{"text":
                         "CHECK: these figures are not in the facts or tool results: " + ", ".join(missing[:6]) +
@@ -330,6 +387,8 @@ class GeminiAnalyst:
             body["contents"].append({"role": "model", "parts": parts})
             replies = []
             for call in calls[:4]:
+                if emit:
+                    emit("status", _tool_status(call))
                 result = self._run_tool(call)
                 dumped = json.dumps(result, ensure_ascii=False, default=str)
                 if len(dumped) > 6000:                     # keep each round small and fast

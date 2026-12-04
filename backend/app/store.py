@@ -83,18 +83,43 @@ class Dataset:
     tabs: list = field(default_factory=list)
 
 
+SHARED_KINDS = ("tabs", "grid", "part")      # sheet reads worth sharing between servers (see sharedcache.py)
+
+
 class TTLCache:
-    def __init__(self):
+    def __init__(self, shared=None):
         self._data: dict = {}
         self._locks: dict = {}
         self._guard = threading.Lock()
+        self.shared = shared                  # SharedCache or None
+        self._shared_floor = 0.0              # copies read before this (a forced refresh) are not taken from Redis
+        self._threads: set = set()
 
     def _lock(self, key):
         with self._guard:
             return self._locks.setdefault(key, threading.Lock())
 
+    def _from_shared(self, key, ttl, versioned) -> Entry | None:
+        """A server with nothing in memory takes the copy another server saved; it is re-read from Google in the
+        background as usual when it is getting old."""
+        if self.shared is None or key[0] not in SHARED_KINDS:
+            return None
+        with self._lock(key):
+            e = self._data.get(key)
+            if e is not None:
+                return e
+            hit = self.shared.get(key)
+            if hit is None or hit[0] <= self._shared_floor:
+                return None
+            fetched_at, value = hit
+            e = Entry(value, fetched_at, _now() + ttl, _digest(value) if versioned else "")
+            self._data[key] = e
+            return e
+
     def get(self, key, ttl: float, loader, versioned=False) -> Entry:
         e = self._data.get(key)
+        if e is None:
+            e = self._from_shared(key, ttl, versioned)
         if e is not None and e.expires_at > _now():
             if _now() - e.fetched_at > REFRESH_AHEAD * ttl:      # getting old: re-read in the background, serve this now
                 self._reload_async(key, ttl, loader, versioned)
@@ -118,6 +143,8 @@ class TTLCache:
         t = _now()
         fresh = Entry(value, t, t + ttl, _digest(value) if versioned else "")
         self._data[key] = fresh
+        if self.shared is not None and key[0] in SHARED_KINDS:
+            self.shared.put(key, t, value, fresh.version)
         return fresh
 
     def _reload_async(self, key, ttl, loader, versioned):
@@ -132,11 +159,23 @@ class TTLCache:
                 pass
             finally:
                 lock.release()
-        threading.Thread(target=run, daemon=True).start()
+        th = threading.Thread(target=run, daemon=True)
+        with self._guard:
+            self._threads = {x for x in self._threads if x.is_alive()} | {th}
+        th.start()
+
+    def wait_idle(self, timeout: float = 60.0):
+        """Waits for the background re-reads under way (the warm-up call does, so their fresh copies are saved)."""
+        end = _now() + timeout
+        with self._guard:
+            running = list(self._threads)
+        for th in running:
+            th.join(max(0.0, end - _now()))
 
     def clear_live(self, keep):
         """Drops cached entries except those `keep(key)` says to keep (old month tabs are not worth re-reading)."""
         with self._guard:
+            self._shared_floor = _now()       # a forced refresh must reach Google, not another server's copy
             for k in [k for k in self._data if not keep(k)]:
                 del self._data[k]
 
@@ -146,10 +185,10 @@ class TTLCache:
 
 
 class DataStore:
-    def __init__(self, source, settings: Settings):
+    def __init__(self, source, settings: Settings, shared=None):
         self.source = source
         self.settings = settings
-        self.raw = TTLCache()
+        self.raw = TTLCache(shared)
         self._parsed: dict = {}
         self._parsed_lock = threading.Lock()
         self._last_refresh = 0.0

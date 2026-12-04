@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import queue
 import re
 import threading
 import time
@@ -22,7 +23,7 @@ import pandas as pd
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .config import SHEET_REGISTRY, get_settings
@@ -54,11 +55,10 @@ def get_store() -> DataStore:
     settings = get_settings()
     if settings.data_source == "google":
         from .sources.google import GoogleSheetSource
-        source = GoogleSheetSource(settings.service_account_info)
-    else:
-        from .sources.demo import DemoSheetSource
-        source = DemoSheetSource()
-    return DataStore(source, settings)
+        from .sharedcache import SharedCache
+        return DataStore(GoogleSheetSource(settings.service_account_info), settings, shared=SharedCache.from_env())
+    from .sources.demo import DemoSheetSource
+    return DataStore(DemoSheetSource(), settings)
 
 
 @asynccontextmanager
@@ -610,20 +610,30 @@ class ChatReset(BaseModel):
     session_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
 
 
-def _analyst_reply(question: str, history: list) -> dict | None:
+def _analyst_reply(question: str, history: list, emit=None) -> dict | None:
     analyst = get_analyst()
     if analyst is None:
         return None
+    started = time.monotonic()
+    if emit:
+        emit("status", "Reading the dashboard…")
     try:
         facts, page = build_facts(get_assistant(), question, MONTHNO_TO_LABEL.get(now_ist().month))
     except Exception:  # noqa: BLE001 - never break the chat because a sheet is down
         return None
-    text = analyst.answer(question, facts, history)
+    facts_s = time.monotonic() - started
+    if emit:
+        emit("status", "Thinking…")
+    text = analyst.answer(question, facts, history, emit=emit)
+    timing = {"facts_ms": round(facts_s * 1000), "gemini_ms": round((time.monotonic() - started - facts_s) * 1000)}
+    print(f"chat analyst {'ok' if text else 'gave up'} {timing}", flush=True)       # Vercel runtime logs
     if not text:
+        if emit:
+            emit("reset", "")
         return None
     p = SHEET_PAGES.get(page) if page else None
     return {"answer": text, "page": p[0] if p else None, "page_label": p[1] if p else None, "context": {},
-            "understood": True, "intent": "analysis", "engine": "gemini"}
+            "understood": True, "intent": "analysis", "engine": "gemini", "timing": timing}
 
 
 @app.post("/api/chat", dependencies=[Depends(require_auth)])
@@ -637,6 +647,39 @@ def chat(body: ChatIn):
       4. everything else                           -> the rules; what they can't place goes to the analyst
     The chat's earlier turns (session_id) are kept in memory so follow-ups work.
     """
+    return _chat(body)
+
+
+@app.post("/api/chat/stream", dependencies=[Depends(require_auth)])
+def chat_stream(body: ChatIn):
+    """The same answer as /api/chat, sent as it is made: one JSON object per line.
+    {"t": "status", "text"} what is being looked up · {"t": "delta", "text"} words of the answer ·
+    {"t": "reset"} drop the words shown so far · {"t": "done", "reply": {...the /api/chat reply}} (always last)."""
+    events: "queue.Queue[dict | None]" = queue.Queue()
+
+    def run():
+        try:
+            out = _chat(body, emit=lambda kind, text: events.put({"t": kind, "text": text}))
+            events.put({"t": "done", "reply": out})
+        except Exception:  # noqa: BLE001
+            events.put({"t": "done", "reply": {"answer": "Something went wrong on the server. Please try again.",
+                                                "page": None, "page_label": None, "context": {}, "understood": False,
+                                                "intent": "error", "engine": "rules"}})
+        finally:
+            events.put(None)
+
+    threading.Thread(target=run, daemon=True).start()
+
+    def lines():
+        while (ev := events.get()) is not None:
+            yield json.dumps(ev, ensure_ascii=False, default=str) + "\n"
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no",
+                                      "Content-Encoding": "identity"})   # gzip would hold lines back
+
+
+def _chat(body: ChatIn, emit=None) -> dict:
     history = CHAT_MEMORY.history(body.session_id)
     out = glossary.answer(body.message)
     if out is None:
@@ -649,7 +692,7 @@ def chat(body: ChatIn):
         except Exception:  # noqa: BLE001 - the cache is only a shortcut
             key = None
     if out is None:
-        out = _answer(body, history)
+        out = _answer(body, history, emit)
         if key is not None and out.get("understood"):
             ANSWER_CACHE.put(key, out)
     CHAT_MEMORY.add(body.session_id, body.message, out.get("answer", ""))
@@ -735,30 +778,57 @@ def _quick(message: str) -> dict | None:
     return None
 
 
-def _answer(body: ChatIn, history: list) -> dict:
+def _answer(body: ChatIn, history: list, emit=None) -> dict:
     follow_up = bool(history) and len(body.message.split()) <= 4      # "and late?", "uska total?"
     if get_analyst() is not None and (wants_analysis(body.message) or follow_up):
-        out = _analyst_reply(body.message, history)
+        out = _analyst_reply(body.message, history, emit)
         if out is not None:
             return out
     rules = get_assistant().answer(body.message, body.context)
     if not rules.get("understood"):
-        return _analyst_reply(body.message, history) or rules
+        return _analyst_reply(body.message, history, emit) or rules
     return rules
 
 
-def _warm_up():
-    """Reads every sheet and builds the lookup tables once at start, so the first question is fast."""
+def _build_defaults():
+    """Reads every sheet, builds the assistant's tables, and builds the slowest pages as they open (no filters)."""
     try:
         get_datatools().tables()
     except Exception:  # noqa: BLE001 - warming up is best effort
         pass
-    # The slowest pages, built once now with no filters (what a page shows when it opens)
-    for build in (purchase, vendor_orders, po_tracker, bills_no_po, sales_returns, team, orders):
+    for build in (home, purchase, vendor_orders, po_tracker, bills_no_po, sales_returns, team, orders, po_overview):
         try:
             build()
         except Exception:  # noqa: BLE001
             pass
+
+
+_last_warm = [0.0]
+_warm_lock = threading.Lock()
+
+
+@app.get("/api/warm")
+def warm():
+    """Keeps the data ready. A free scheduler (e.g. cron-job.org) calls this every 5 minutes: it re-reads the sheets that
+    are getting old, saves them to the shared cache and rebuilds the slow pages, so people rarely wait on Google.
+    No sign-in needed: it returns no data, and runs at most once a minute per server."""
+    with _warm_lock:
+        if time.time() - _last_warm[0] < 60:
+            return {"ok": True, "skipped": "ran less than a minute ago"}
+        _last_warm[0] = time.time()
+    started = time.monotonic()
+    store = get_store()
+    _build_defaults()                  # starts background re-reads of whatever is getting old
+    store.raw.wait_idle(120)           # let them finish, so the next visitor (and the shared copy) gets fresh data
+    _build_defaults()                  # pages for the fresh data
+    if store.raw.shared is not None:
+        store.raw.shared.flush(30)
+    return {"ok": True, "seconds": round(time.monotonic() - started, 1), "shared_cache": store.raw.shared is not None}
+
+
+def _warm_up():
+    """At start: everything a first visitor needs, built before they ask."""
+    _build_defaults()
     try:
         get_assistant().answer("open orders", None)
     except Exception:  # noqa: BLE001
