@@ -58,6 +58,10 @@ const STARTERS: Record<string, string[]> = {
   "/returns": ["Pieces returned", "Top client by returns", "QC fail kya hai?"],
   "/team": ["Which sales person has the most late orders?", "Mona ke paas kitne waiting hai?"],
   "/clients": ["Top 5 clients by orders", "Clients quiet 30+ days"],
+  "/vendors": ["How many suppliers were selected?", "Sent, no PO found", "What is a vendor visit?"],
+  "/po-tracker": ["Late vendor POs", "Top vendor by pending pcs", "Pending pcs on vendor POs"],
+  "/bills-no-po": ["Bills to link to a PO", "Bills with no PO", "PO exists, not linked ka matlab?"],
+  "/purchase": ["Total purchase", "Purchase without PO", "Top vendor by purchase"],
 };
 
 function load(): { msgs: Msg[]; ctx: Record<string, unknown> | null } {

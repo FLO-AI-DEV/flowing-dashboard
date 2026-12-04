@@ -23,10 +23,12 @@ interface Props {
   label: string;
   rightUnit?: string;
   leftUnit?: string;
+  onPick?: (category: string) => void;   // click a month to filter by it
+  picked?: string[];
 }
 
 /** Straight-segment lines (never smoothed), optional flat 12% fill under one series, optional right axis. */
-export function Lines({ categories: allCats, series: allSeries, height = 260, money = false, label, leftUnit = "", rightUnit = "" }: Props) {
+export function Lines({ categories: allCats, series: allSeries, height = 260, money = false, label, leftUnit = "", rightUnit = "", onPick, picked }: Props) {
   // a time line has no "(NO DATE)" point, and months that have not happened yet (all zero at the end) are not drawn
   const { categories, series } = useMemo(() => {
     const keep = allCats.map((c) => !c.startsWith("("));
@@ -97,6 +99,13 @@ export function Lines({ categories: allCats, series: allSeries, height = 260, mo
               setHover(null);
               setTip(null);
             }}
+            onClick={onPick ? (e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              const px = e.clientX - r.left - m.l;
+              const i = Math.max(0, Math.min(n - 1, Math.round((px / Math.max(1, iw)) * (n - 1))));
+              onPick(categories[i]);
+            } : undefined}
+            style={onPick ? { cursor: "pointer" } : undefined}
           >
             <g className="grid" transform={`translate(${m.l},${m.t})`}>
               {scales.l.ticks.map((t) => (
@@ -151,6 +160,11 @@ export function Lines({ categories: allCats, series: allSeries, height = 260, mo
           </svg>
         )}
       </div>
+      {onPick && (
+        <p className="chart-hint">
+          Click a month to filter the page by it{picked?.length ? ` — showing ${picked.join(", ")}` : ""}.
+        </p>
+      )}
       <Tooltip tip={tip} />
     </div>
   );

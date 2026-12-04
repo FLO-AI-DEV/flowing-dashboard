@@ -18,6 +18,7 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Annotated
 
+import pandas as pd
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -28,6 +29,7 @@ from .config import SHEET_REGISTRY, get_settings
 from .core import FY_LABEL, FY_MONTH_LABELS, MONTHNO_TO_LABEL, now_ist
 from .assistant import Assistant
 from .assistant import glossary
+from .assistant import merch
 from .assistant.analyst import GeminiAnalyst, build_facts, wants_analysis
 from .assistant.datatools import DataTools
 from .assistant.gemini import GeminiInterpreter
@@ -37,6 +39,10 @@ from .dashboards import enquiries as enqs
 from .dashboards import orders as ords
 from .dashboards import payments as pays
 from .dashboards import returns as rets
+from .dashboards import vendors as vends
+from .dashboards import po_tracker as potr
+from .dashboards import bills_no_po as bnp
+from .dashboards import purchase as purch
 from . import nudges
 from .store import DEFAULT_PO_WINDOW, DEFAULT_RET_WINDOW, PO_WINDOWS, RET_WINDOWS, Dataset, DataStore, meta
 
@@ -249,6 +255,50 @@ def po_report(role: str, name: str, window: str = DEFAULT_PO_WINDOW):
         raise HTTPException(status_code=404, detail="Unknown person.")
 
 
+@app.get("/api/vendors", dependencies=[Depends(require_auth)])
+def vendor_orders():
+    """Vendor visits: how far each supplier visit has got (selected, PO details, order, PO issued, PO sent), what is
+    stuck, and which sent-to-vendor suppliers have turned into purchase orders in Easy Trade."""
+    store = get_store()
+    ds = store.vendors_dataset()
+    d = _need(ds)
+    try:                                   # the PO tracker is optional here: without it the handover is just empty
+        po = store.po_tracker_dataset().data
+    except Exception:
+        po = None
+    return _envelope(vends.vendors_dashboard(d, po), ds)
+
+
+@app.get("/api/po-tracker", dependencies=[Depends(require_auth)])
+def po_tracker(vendor: Multi = [], city: Multi = [], omonth: Multi = [], dmonth: Multi = [], dept: Multi = [],
+               fabric: Multi = [], pattern: Multi = [], age: Multi = [], week: Multi = []):
+    """Merchandiser PO tracker: ordered / received / pending by vendor, city, month, department, fabric and pattern,
+    plus the call list of lines past their delivery date. Every filter narrows both views."""
+    ds = get_store().po_tracker_dataset()
+    d = _need(ds)
+    f = {"vendor": _clean(vendor), "city": _clean(city), "omonth": _clean(omonth), "dmonth": _clean(dmonth),
+         "dept": _clean(dept), "fabric": _clean(fabric), "pattern": _clean(pattern),
+         "age": _clean(age), "week": _clean(week)}
+    return _envelope(potr.po_tracker_dashboard(d, f), ds)
+
+
+@app.get("/api/bills-no-po", dependencies=[Depends(require_auth)])
+def bills_no_po():
+    """Merch: purchase bills that are not linked to a PO (so the team can link them), and how much of the purchase a PO covers."""
+    ds = get_store().bills_dataset()
+    d = _need(ds)
+    return _envelope(bnp.bills_dashboard(d["bills"], pd.DataFrame()), ds)
+
+
+@app.get("/api/purchase", dependencies=[Depends(require_auth)])
+def purchase(vendor: Multi = [], city: Multi = [], month: Multi = [], dept: Multi = [], fabric: Multi = [], pattern: Multi = [], mode: str = "total"):
+    """Merch purchase tracker: everything bought, with and without a PO, by vendor, month and mix. mode = total | with | without."""
+    ds = get_store().purchase_dataset()
+    d = _need(ds)
+    f = {"vendor": _clean(vendor), "city": _clean(city), "month": _clean(month), "dept": _clean(dept), "fabric": _clean(fabric), "pattern": _clean(pattern)}
+    return _envelope(purch.purchase_dashboard(d, f, mode), ds)
+
+
 @app.get("/api/returns", dependencies=[Depends(require_auth)])
 def sales_returns(window: str = DEFAULT_RET_WINDOW, box: str = "", client: str = ""):
     """Sales returns (GR): QC pass / fail, calls still to be made, the 90-day policy, months, clients and reasons."""
@@ -455,6 +505,14 @@ def _assistant_fetch(page: str, filters: dict) -> dict:
         return enquiries()
     if page == "returns":
         return sales_returns(client=one.get("client", ""))
+    if page == "vendors":
+        return vendor_orders()
+    if page == "po_tracker":
+        return po_tracker(**filters)
+    if page == "bills_no_po":
+        return merch.bills_view(bills_no_po())
+    if page == "purchase":
+        return merch.purchase_view(purchase(**filters))
     raise KeyError(page)
 
 
@@ -489,9 +547,11 @@ CHAT_MEMORY = ChatMemory()
 ANSWER_CACHE = AnswerCache()
 
 SHEET_PAGES = {"home": ("/", "Today"), "orders": ("/orders", "Orders"), "team": ("/team", "Team"),
-               "clients": ("/clients", "Clients"), "payments": ("/payments", "PO follow-up"),
-               "po": ("/payments", "PO follow-up"), "enquiries": ("/enquiries", "Enquiries"),
-               "returns": ("/returns", "Sales returns")}
+               "clients": ("/clients", "Clients"), "payments": ("/payments", "SO follow-up"),
+               "po": ("/payments", "SO follow-up"), "enquiries": ("/enquiries", "Enquiries"),
+               "returns": ("/returns", "Sales returns"), "vendors": ("/vendors", "Vendor visits"),
+               "po_tracker": ("/po-tracker", "PO tracker"), "bills_no_po": ("/bills-no-po", "Bills without PO"),
+               "purchase": ("/purchase", "Purchase tracker")}
 
 
 class ChatIn(BaseModel):
@@ -574,6 +634,8 @@ def _attention_answer() -> dict | None:
 
 _PO_SPLIT = re.compile(r"\b(escalat\w*|l[123]|past (the )?limit|overdue pos?|due soon|on track|not sent|"
                        r"po (status|buckets?|split))\b", re.I)
+# Purchase side (vendor POs, bills, the PO tracker): never the SO follow-up shortcut
+_MERCH = re.compile(r"\b(vendors?|suppliers?|tracker|purchases?|bills?|delivery|received|merch\w*|easy ?trade)\b", re.I)
 _PIPELINE = re.compile(r"\b(on hold|hold|pipeline|where are (the )?orders|waiting for (mona|po|billing)|"
                        r"kahan atke|kaha atke|stuck)\b", re.I)
 
@@ -584,12 +646,12 @@ def _money(v) -> str:
 
 def _po_split() -> dict:
     d = po_overview()
-    lines = ["**PO follow-up** (open POs by days since the PO was sent):"]
+    lines = ["**SO follow-up** (open POs by days since the PO was sent):"]
     lines += [f"• {b['label']}: **{b['count']}** ({_money(b['amount'])})" for b in d.get("buckets", [])]
     lv = (d.get("escalation") or {}).get("levels") or []
     if lv:
         lines.append("Escalation: " + "; ".join(f"**{x['key']}** {x['count']} ({_money(x['amount'])})" for x in lv) + ".")
-    return {"answer": "\n".join(lines), "page": "/payments", "page_label": "PO follow-up", "context": {},
+    return {"answer": "\n".join(lines), "page": "/payments", "page_label": "SO follow-up", "context": {},
             "understood": True, "intent": "summary", "engine": "rules"}
 
 
@@ -607,9 +669,9 @@ def _pipeline() -> dict:
 def _quick(message: str) -> dict | None:
     """Greetings, 'what needs attention', the PO split and the order pipeline are answered without parsing."""
     try:
-        if _PO_SPLIT.search(message) and len(message.split()) <= 10:
+        if _PO_SPLIT.search(message) and not _MERCH.search(message) and len(message.split()) <= 10:
             return _po_split()
-        if _PIPELINE.search(message) and len(message.split()) <= 10:
+        if _PIPELINE.search(message) and not _MERCH.search(message) and len(message.split()) <= 10:
             return _pipeline()
     except Exception:  # noqa: BLE001 - a sheet that can't be read: fall through to the rules
         pass

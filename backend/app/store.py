@@ -23,6 +23,10 @@ from .dashboards import orders as ords
 from .dashboards import enquiries as enqs
 from .dashboards import payments as pays
 from .dashboards import returns as rets
+from .dashboards import vendors as vends
+from .dashboards import po_tracker as potr
+from .dashboards import bills_no_po as bnp
+from .dashboards import purchase as purch
 from .sources.google import SheetAccessError
 
 KINDS = ["orders", "payments"]
@@ -204,6 +208,18 @@ class DataStore:
             want = cfg["tab"].strip().lower()
             names = [t for t, _ in meta]
             return [next((t for t in names if t.strip().lower() == want), names[0])]
+        if kind == "vendors":
+            want = cfg["tab"].strip().lower()
+            hit = next((t for t, _ in meta if t.strip().lower() == want), None)
+            if hit is None:
+                raise SheetAccessError("The Order to vendors sheet has no '25-26' tab.")
+            return [hit]
+        if kind == "po_tracker":
+            want = cfg["tab"].strip().lower()
+            hit = next((t for t, _ in meta if t.strip().lower() == want), None)
+            if hit is None:
+                raise SheetAccessError("The Order Status workbook has no 'PO Tracker (Easy Trade)' tab.")
+            return [hit]
         if kind == "returns":
             want = cfg["tab"].strip().lower()
             names = [t for t, _ in meta]
@@ -337,7 +353,99 @@ class DataStore:
                 self._parsed[key] = (version, data)
         return Dataset("returns", data, fetched, version, error=stale_err, stale=bool(stale_err), tabs=[tab])
 
+    def vendors_dataset(self) -> Dataset:
+        """The purchase-visit log: a small tab, read in one go (columns A:K only, the summary cells beside it are ignored)."""
+        sid = SHEET_REGISTRY["vendors"]["id"]
+        try:
+            tab = self.source_tabs("vendors")[0]
+            body = self.part(sid, tab, f"A1:{vends.LAST_COL}3000", ttl=120)
+        except SheetAccessError as e:
+            return Dataset("vendors", None, None, "", error=str(e))
+        except Exception as e:
+            return Dataset("vendors", None, None, "", error=f"{type(e).__name__}: {e}")
+        version = _digest([body.version, str(today_ist().date())])
+        with self._parsed_lock:
+            cached = self._parsed.get("vendors")
+        if cached and cached[0] == version:
+            data = cached[1]
+        else:
+            data = vends.parse_visits([list(r) for r in body.value])
+            with self._parsed_lock:
+                self._parsed["vendors"] = (version, data)
+        return Dataset("vendors", data, body.fetched_at, version, error=body.error, stale=bool(body.error), tabs=[tab])
+
+    def po_tracker_dataset(self) -> Dataset:
+        """The PO tracker tab (one row per PO line, Oct 2026 onward): read in one go."""
+        sid = SHEET_REGISTRY["po_tracker"]["id"]
+        try:
+            tab = self.source_tabs("po_tracker")[0]
+            body = self.part(sid, tab, f"A1:{potr.LAST_COL}20000", ttl=120)
+        except SheetAccessError as e:
+            return Dataset("po_tracker", None, None, "", error=str(e))
+        except Exception as e:
+            return Dataset("po_tracker", None, None, "", error=f"{type(e).__name__}: {e}")
+        version = _digest([body.version, str(today_ist().date())])
+        with self._parsed_lock:
+            cached = self._parsed.get("po_tracker")
+        if cached and cached[0] == version:
+            data = cached[1]
+        else:
+            data = potr.parse_tracker([list(r) for r in body.value])
+            with self._parsed_lock:
+                self._parsed["po_tracker"] = (version, data)
+        return Dataset("po_tracker", data, body.fetched_at, version, error=body.error, stale=bool(body.error), tabs=[tab])
+
+    def bills_dataset(self) -> Dataset:
+        """Bills without a PO + purchase by month, both tabs written by the Easy Trade sync."""
+        sid = SHEET_REGISTRY["bills_no_po"]["id"]
+        try:
+            bills = self.part(sid, bnp.BILL_TAB, f"A1:{bnp.BILL_LAST_COL}20000", ttl=120)
+        except SheetAccessError as e:
+            return Dataset("bills_no_po", None, None, "", error=str(e))
+        except Exception as e:
+            return Dataset("bills_no_po", None, None, "", error=f"{type(e).__name__}: {e}")
+        version = _digest([bills.version, str(today_ist().date())])
+        with self._parsed_lock:
+            cached = self._parsed.get("bills_no_po")
+        if cached and cached[0] == version:
+            data = cached[1]
+        else:
+            data = {"bills": bnp.parse_bills([list(r) for r in bills.value])}
+            with self._parsed_lock:
+                self._parsed["bills_no_po"] = (version, data)
+        return Dataset("bills_no_po", data, bills.fetched_at, version, error=bills.error, stale=bool(bills.error), tabs=[bnp.BILL_TAB])
+
+    def purchase_dataset(self) -> Dataset:
+        """Every purchase bill line since 1 Oct (tab written by the Easy Trade sync)."""
+        sid = SHEET_REGISTRY["purchase"]["id"]
+        try:
+            if not any(t == purch.TAB for t, _ in self.tabs(sid)):
+                return Dataset("purchase", None, None, "", error="The 'Purchase (Easy Trade)' tab is not in the sheet yet. Run the Easy Trade sync once (run_sync.bat on the office desktop).")
+            body = self.part(sid, purch.TAB, f"A1:{purch.LAST_COL}40000", ttl=120)
+        except SheetAccessError as e:
+            return Dataset("purchase", None, None, "", error=str(e))
+        except Exception as e:
+            return Dataset("purchase", None, None, "", error=f"{type(e).__name__}: {e}")
+        version = _digest([body.version, str(today_ist().date())])
+        with self._parsed_lock:
+            cached = self._parsed.get("purchase")
+        if cached and cached[0] == version:
+            data = cached[1]
+        else:
+            data = purch.parse_purchase([list(r) for r in body.value])
+            with self._parsed_lock:
+                self._parsed["purchase"] = (version, data)
+        return Dataset("purchase", data, body.fetched_at, version, error=body.error, stale=bool(body.error), tabs=[purch.TAB])
+
     def dataset(self, kind) -> Dataset:
+        if kind == "purchase":
+            return self.purchase_dataset()
+        if kind == "bills_no_po":
+            return self.bills_dataset()
+        if kind == "po_tracker":
+            return self.po_tracker_dataset()
+        if kind == "vendors":
+            return self.vendors_dataset()
         if kind == "returns":
             return self.returns_dataset(DEFAULT_RET_WINDOW)
         if kind == "payments":
@@ -377,6 +485,18 @@ class DataStore:
                     pass
                 try:
                     self.dataset("enquiries")     # optional sheet: a missing share never affects the other pages
+                except Exception:
+                    pass
+                try:
+                    self.vendors_dataset()
+                except Exception:
+                    pass
+                try:
+                    self.po_tracker_dataset()
+                except Exception:
+                    pass
+                try:
+                    self.returns_dataset(DEFAULT_RET_WINDOW)     # optional too: opens instantly, even right after a restart
                 except Exception:
                     pass
                 time.sleep(every)

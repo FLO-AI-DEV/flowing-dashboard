@@ -13,10 +13,13 @@ interface Props {
   descending?: boolean;     // biggest first (input arrives smallest-first from the API)
   max?: number;             // cap rows
   sortBy?: string;          // sort by this series instead of the row total
+  colors?: Record<string, string>;
+  onPick?: (category: string) => void;
+  picked?: string[];
 }
 
 /** Horizontal stacked bars, one row per entity: who ranks, and how each splits. */
-export function HBars({ data, money = false, unit = "", label, descending = true, max = 14, sortBy }: Props) {
+export function HBars({ data, money = false, unit = "", label, descending = true, max = 14, sortBy, colors, onPick, picked }: Props) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
   const [tip, setTip] = useState<TipState | null>(null);
@@ -37,6 +40,7 @@ export function HBars({ data, money = false, unit = "", label, descending = true
   const maxV = Math.max(0, ...rows.map((r) => r.total));
   const { s: x, ticks } = niceScale(0, maxV, [0, iw], 4);
   const fmtV = (v: number) => (money ? inr(v) : `${fmtInt(v)}${unit ? ` ${unit}` : ""}`);
+  const chosen = new Set(picked ?? []);
 
   useGSAP(
     () => {
@@ -70,9 +74,16 @@ export function HBars({ data, money = false, unit = "", label, descending = true
                   <g
                     key={r.c}
                     transform={`translate(0,${j * rowH})`}
+                    opacity={chosen.size && !chosen.has(r.c) ? 0.3 : 1}
+                    style={onPick ? { cursor: "pointer" } : undefined}
+                    role={onPick ? "button" : undefined}
+                    tabIndex={onPick ? 0 : undefined}
+                    aria-label={onPick ? `Filter by ${name}` : undefined}
+                    onClick={onPick ? () => onPick(r.c) : undefined}
+                    onKeyDown={onPick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(r.c); } } : undefined}
                     onMouseMove={(e) => {
                       const b = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect();
-                      setTip({ x: e.clientX - b.left, y: e.clientY - b.top, title: name, rows: series.map((s, k) => ({ name: s.name, color: colorFor(s.name, k), value: fmtV(s.values[r.i] ?? 0) })) });
+                      setTip({ x: e.clientX - b.left, y: e.clientY - b.top, title: name, rows: series.map((s, k) => ({ name: s.name, color: colors?.[s.name] ?? colorFor(s.name, k), value: fmtV(s.values[r.i] ?? 0) })) });
                     }}
                   >
                     <rect className="hover-band" x={0} y={1} width={width} height={rowH - 2} rx={6} opacity={tip?.title === name ? 1 : 0} />
@@ -84,7 +95,7 @@ export function HBars({ data, money = false, unit = "", label, descending = true
                       const x0 = x(acc);
                       acc += v;
                       const w = x(acc) - x0;
-                      return w > 0 ? <rect key={s.name} className="bar" x={m.l + x0} y={8} width={Math.max(0, w - 1)} height={rowH - 16} rx={2} fill={colorFor(s.name, k)} /> : null;
+                      return w > 0 ? <rect key={s.name} className="bar" x={m.l + x0} y={8} width={Math.max(0, w - 1)} height={rowH - 16} rx={2} fill={colors?.[s.name] ?? colorFor(s.name, k)} /> : null;
                     })}
                     <text className="val" x={m.l + x(r.total) + 6} y={rowH / 2} dy="0.32em">
                       {money ? tickText(r.total, true) : fmtInt(r.total)}
@@ -96,6 +107,7 @@ export function HBars({ data, money = false, unit = "", label, descending = true
           </svg>
         )}
       </div>
+      {onPick && <p className="chart-hint">Click a row to filter the page by that vendor.</p>}
       <Tooltip tip={tip} />
     </div>
   );

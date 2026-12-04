@@ -190,6 +190,11 @@ function People({ role, people, window, range, bucket, order, boxLabel, first }:
   const toggle = (name: string, focus: Focus, box = "") => setOpen(open?.name === name && open.focus === focus && open.box === box ? null : { name, focus, box });
   return (
     <div className="wrong">
+      {role === "crm" && (
+        <p className="age-key">
+          Bar = how old each caller's POs are: <i className="on_track" /> 0–4 days <i className="due_soon" /> 5–7 <i className="overdue" /> 8–10 <i className="past_limit" /> 11+. Click a colour to see those POs.
+        </p>
+      )}
       {people.map((p) => {
         const isOpen = open?.name === p.name;
         const risk = p.past_limit;
@@ -203,23 +208,28 @@ function People({ role, people, window, range, bucket, order, boxLabel, first }:
               <div className="po-stats">
                 {role === "crm" ? (
                   <>
+                    <div className="age-bar" role="group" aria-label={`${p.name}: POs by age`}>
+                      {AGE_CHIPS.filter(([, b]) => b !== "not_sent").map(([k, b, label]) => (p[k] ? (
+                        <button key={b} type="button" className={`age-seg ${b}${isOpen && open?.box === b ? " is-on" : ""}`} style={{ flexGrow: p[k] as number }} title={`${p[k]} POs · ${label}. Click to see them.`} aria-pressed={isOpen && open?.box === b} onClick={() => toggle(p.name, "", b)}>
+                          {p[k] as number}
+                        </button>
+                      ) : null))}
+                    </div>
                     <span className="po-stat"><b className="num">{p.todo}</b> to call today</span>
-                    {AGE_CHIPS.map(([k, b, label]) => (
-                      <button key={b} type="button" className={`po-stat link${(b === "past_limit" || b === "overdue" || b === "not_sent") && p[k] ? " bad" : ""}`} disabled={!p[k]} aria-pressed={isOpen && open?.box === b} onClick={() => toggle(p.name, "", b)}>
-                        <b className="num">{p[k] as number}</b> {label}
+                    {p.not_sent > 0 && (
+                      <button type="button" className="po-stat link bad" aria-pressed={isOpen && open?.box === "not_sent"} onClick={() => toggle(p.name, "", "not_sent")}>
+                        <b className="num">{p.not_sent}</b> PO not sent
                       </button>
-                    ))}
+                    )}
                   </>
                 ) : (
                   <span className="po-stat"><b className="num">{p.open}</b> open · {inrShort(p.open_amt)}</span>
                 )}
-                <button type="button" className={`po-stat link${p.stale ? " bad" : ""}`} disabled={!p.stale} aria-pressed={isOpen && open?.focus === "stale" && !open?.box} onClick={() => toggle(p.name, "stale")}>
-                  <b className="num">{p.stale}</b> follow-up due
-                </button>
-                <span className={`po-stat${p.compliance < 80 ? " bad" : ""}`} title="Daily calls made in the first 7 days, Sundays skipped"><b className="num">{Math.round(p.compliance)}%</b> daily calls made{p.fu_missed ? ` (${p.fu_missed} missed)` : ""}</span>
-                {role === "sp" && <span className={`po-stat${p.cancelled ? " bad" : ""}`}><b className="num">{p.cancel_pct.toFixed(1)}%</b> cancelled ({p.cancelled} POs · {inrShort(p.cancelled_amt)})</span>}
+                {role === "crm" && (
+                  <span className={`po-stat${p.compliance < 80 ? " bad" : ""}`} title={`Daily calls made in the first 7 days, Sundays skipped${p.fu_missed ? `. ${p.fu_missed} missed.` : ""}`}><b className="num">{Math.round(p.compliance)}%</b> calls made</span>
+                )}
+                {role === "sp" && <span className={`po-stat${p.cancelled ? " bad" : ""}`} title={`${p.cancelled} POs · ${inrShort(p.cancelled_amt)}`}><b className="num">{p.cancel_pct.toFixed(1)}%</b> cancelled</span>}
                 {role === "sp" && <span className={`po-stat${risk ? " bad" : ""}`}><b className="num">{risk}</b> at risk (11+ days)</span>}
-                {role === "sp" && <span className="po-stat"><b className="num">{Math.round(p.paid_pct)}%</b> paid</span>}
                 <button type="button" className="fbtn po-rep-btn" aria-pressed={rep === p.name} onClick={() => setRep(rep === p.name ? null : p.name)}>
                   <span className="k">{rep === p.name ? "Hide report" : "View report"}</span>
                 </button>
@@ -300,7 +310,7 @@ export default function Payments() {
           
           return (
             <>
-              <PageHead title="PO follow-up" lede={`Payment is due ${d.rules.due_days} days after the PO goes to the client, ${d.rules.limit_days} at most.`} meta={d.meta} />
+              <PageHead title="SO follow-up" lede={`Payment is due ${d.rules.due_days} days after the PO goes to the client, ${d.rules.limit_days} at most.`} meta={d.meta} />
               <Notices items={d.notices.filter((n) => n.kind !== "info")} />
               <Panel title="How long POs have waited" sub={`${d.buckets.filter((b) => b.key !== "not_sent").reduce((n, b) => n + b.count, 0)} open POs. Click a box to see only those.${paid ? ` Paid today: ${paid.value} (${paid.hint}).` : ""}`}>
                 <div className="po-buckets">

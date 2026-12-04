@@ -26,7 +26,7 @@ PAGES: dict[str, Page] = {p.key: p for p in [
          {"month": "month", "channel": "channel", "sales_person": "sales_person", "stage": "stage"}, 1),
     Page("home", "Today", "/", ("today", "today page", "home", "home page", "overview", "main page", "summary"),
          "The owner's one screen: orders today, orders this month, open orders and late orders, where orders are "
-         "waiting (the pipeline), the daily close by channel, and who needs to act now (orders and PO follow-up).",
+         "waiting (the pipeline), the daily close by channel, and who needs to act now (orders and SO follow-up).",
          {"month": "month", "channel": "channel", "sales_person": "sales_person"}, 2),
     Page("team", "Team", "/team", ("team page", "team", "sales team", "staff"),
          "One row per sales person (orders, sets, clients, open, late, average days to bill), one row per step owner "
@@ -36,13 +36,13 @@ PAGES: dict[str, Page] = {p.key: p for p in [
          "One row per client: orders, sets, open orders, sales person, last order and days since the last order, "
          "plus how many clients ordered more than once and how many have been quiet for 30+ days.",
          {"channel": "channel", "sales_person": "sales_person"}, 4),
-    Page("payments", "PO follow-up", "/payments", ("payments page", "payment follow up", "payment followup",
+    Page("payments", "SO follow-up", "/payments", ("payments page", "so follow up", "payment follow up", "payment followup",
                                                "pending payments", "collections"),
          "The CRM payment follow-up sheet: pending payments (₹), orders not followed up, collected and cancelled this "
          "month, one row per CRM member and every pending payment with its client, SO, amount and last follow-up.",
          {"owner": "crm", "sales_person": "sales_person"}, 5),
-    Page("po", "PO follow-up", "/payments", ("po follow up", "po followup", "po page", "escalation", "callers"),
-         "PO follow-up: open POs, those due in 7 days, overdue and past the limit, the escalation levels, POs whose "
+    Page("po", "SO follow-up", "/payments", ("so follow up", "sofollow up", "po follow up", "po followup", "po page", "escalation", "callers"),
+         "SO follow-up: open POs, those due in 7 days, overdue and past the limit, the escalation levels, POs whose "
          "PO was not sent, and one row per caller (CRM member) and per sales person.",
          {}, 6),
     Page("enquiries", "Enquiries", "/enquiries", ("enquiries page", "enquiry page", "enquiries", "enquiry",
@@ -54,34 +54,58 @@ PAGES: dict[str, Page] = {p.key: p for p in [
          "Sales returns (GR): pieces returned, QC pass and fail, calls still to be made, returns outside the 90-day "
          "policy, and returns by month, client and reason.",
          {"client": "client"}, 8),
+    # ------------------------------------------------------------------ Merch (purchase side)
+    Page("vendors", "Vendor visits", "/vendors", ("vendor visits", "vendor visit", "supplier visits", "visits page",
+                                                  "orders to vendors", "order to vendors"),
+         "The purchase-visit log (Order to vendors sheet): suppliers contacted and selected, how far each selected "
+         "supplier has got (PO details, order placed, PO issued, PO sent), who is stuck or being reworked, and which "
+         "suppliers sent a PO have a purchase order in Easy Trade. Also selection rates by city and by how the "
+         "supplier was found.",
+         {}, 9),
+    Page("po_tracker", "PO tracker", "/po-tracker", ("po tracker", "purchase orders", "vendor pos", "vendor po",
+                                                     "po lines", "pending delivery", "past delivery"),
+         "Every open purchase-order line from Easy Trade (1 Oct 2026 onward): pieces ordered, received and pending, "
+         "lines past their delivery date (the vendor call list), lines due soon, rate differences, and the order "
+         "book by vendor, city, month, department, fabric and cut.",
+         {"vendor": "vendor"}, 10),
+    Page("bills_no_po", "Bills without PO", "/bills-no-po", ("bills without po", "bill without po", "bills no po",
+                                                             "unlinked bills", "not linked", "bills to link"),
+         "Purchase bills in Easy Trade that are not linked to a PO: those where a PO exists and only the link is "
+         "missing, those with no PO at all, and FLO Jaipur's own bills, by vendor with the oldest bill first.",
+         {}, 11),
+    Page("purchase", "Purchase tracker", "/purchase", ("purchase tracker", "purchase page", "purchases", "purchase",
+                                                       "total purchase"),
+         "Everything bought since 1 Oct from the Easy Trade purchase bills: total purchase, how much had a PO, a PO "
+         "that was not linked, or no PO; by vendor, month, department, fabric, cut and city.",
+         {"vendor": "vendor", "month": "month"}, 12),
 ]}
 
 # Option lists in the API -> entity type. Other option lists are not used as names.
 OPTION_TYPES = {"month": "month", "channel": "channel", "sales_person": "sales_person", "stage": "stage",
-                "owner": "crm", "client": "client"}
+                "owner": "crm", "client": "client", "vendor": "vendor"}
 
 # First column of a table -> what each row is.
 ROW_TYPES = {"client": "client", "sales person": "sales_person", "crm member": "crm", "month": "month",
-             "who": "person", "who should fix": "person", "so": "po"}
+             "who": "person", "who should fix": "person", "so": "po", "vendor": "vendor", "supplier": "vendor"}
 
 DIMENSION_WORDS = {"client": "client", "month": "month", "channel": "channel", "stage": "stage",
-                   "salesperson": "sales_person", "crm": "crm", "caller": "crm", "po": "po"}
+                   "salesperson": "sales_person", "crm": "crm", "caller": "crm", "po": "po", "vendor": "vendor"}
 
 # Plural words that ask about every row of a kind ("har client ka", "orders of clients").
 DIMENSION_PLURALS = {"clients": "client", "customers": "client", "parties": "client", "buyers": "client",
                      "channels": "channel", "stages": "stage", "salespersons": "sales_person",
-                     "salespeople": "sales_person", "callers": "crm"}
+                     "salespeople": "sales_person", "callers": "crm", "vendors": "vendor", "suppliers": "vendor"}
 
 # "Best" / "worst" with no measure named: what makes a row good (higher is better).
 QUALITY = {"crm": "on time %"}
 
 TYPE_NAMES = {"client": "client", "month": "month", "channel": "channel", "stage": "stage",
-              "sales_person": "sales person", "crm": "CRM member", "person": "person", "po": "SO"}
-PLURALS = {"sales person": "sales people", "CRM member": "CRM members", "SO": "SOs"}
+              "sales_person": "sales person", "crm": "CRM member", "person": "person", "po": "SO", "vendor": "vendor"}
+PLURALS = {"sales person": "sales people", "CRM member": "CRM members", "SO": "SOs", "vendor": "vendors"}
 
 # The page that "owns" a kind of row, used when a ranking names no measure ("top client").
 HOME_PAGE = {"client": "clients", "sales_person": "team", "crm": "payments", "month": "orders", "channel": "orders",
-             "stage": "orders"}
+             "stage": "orders", "vendor": "purchase"}
 
 # Questions about how to use the screen. Each entry: trigger words -> answer.
 FEATURES = [
@@ -97,19 +121,22 @@ FEATURES = [
      "Use the moon / sun button in the top bar to switch between dark and light mode. By default it follows your "
      "device."),
     ({"sidebar", "menu", "collapse", "navigation", "nav"},
-     "Pages are in the sidebar on the left: Today, Orders, Enquiries, PO follow-up, Sales returns, Team and "
-     "Clients. On a phone, open it with the ☰ menu button."),
+     "Pages are in the sidebar on the left: Today, Orders, Enquiries, SO follow-up, Sales returns, Team and "
+     "Clients under CRM, and Vendor visits, PO tracker, Bills without PO and Purchase tracker under Merch. On a "
+     "phone, open it with the ☰ menu button."),
     ({"whatsapp", "nudge", "nudges", "send", "remind", "reminder"},
      "The **Send** buttons add a WhatsApp reminder for the right people to the nudges sheet, and Iris sends it from "
      "the company number. They appear only when the nudges sheet is set up."),
     ({"login", "passcode", "password", "signin", "sign"},
      "The dashboard asks for the team password when it opens, and again every 24 hours."),
     ({"edit", "change", "add", "delete", "modify", "write"},
-     "The dashboard only reads the order, payment, enquiry and returns sheets. To change a number, edit the Google "
-     "Sheet; the dashboard shows the change within a minute."),
+     "The dashboard only reads the sheets (orders, payments, enquiries, returns, vendor visits and the Easy Trade "
+     "purchase tabs). To change a number, edit the Google Sheet or Easy Trade; the dashboard shows the change "
+     "after the next read or sync."),
 ]
 
 HELP = ("I answer questions about the numbers and pages of this dashboard, in English or Hinglish. Ask about "
         "orders (today, this month, open, late, on hold), who must act, a sales person, client, channel or month, "
-        "pending payments and PO follow-up, customer enquiries and sales returns. Add “in one word” for just the "
+        "pending payments and SO follow-up, customer enquiries and sales returns, and on the purchase side vendor "
+        "visits, vendor POs (ordered, received, pending, late), bills without a PO and total purchase. Add “in one word” for just the "
         "number, or “in detail” for a breakdown.")

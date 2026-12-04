@@ -30,7 +30,8 @@ TERMS: list[Term] = [
          "explains it.", "Top of every page"),
     Term("Dashboard", ("dashboard",),
          "One screen that reads Flo-Wing's Google Sheets every minute and shows the important numbers and lists. "
-         "It only reads the order, payment, enquiry and returns sheets; it never changes them.", "Whole app"),
+         "It only reads the order, payment, enquiry, returns and purchase (Easy Trade) sheets; it never changes them.",
+         "Whole app"),
     Term("Filter", ("filter", "filters"),
          "Shows only part of the data, e.g. one month, channel or sales person. Clear the filter to see everything.",
          "Below each page title"),
@@ -65,7 +66,7 @@ TERMS: list[Term] = [
          "order. She has 1 day.", "Orders, Team"),
     Term("PO (on an order)", ("po",),
          "The PO step of an order, done by the PO team within 3 days, before the order can be billed. On the PO "
-         "follow-up page a PO is the payment request sent to the client for a sale order.", "Orders, PO follow-up"),
+         "follow-up page a PO is the payment request sent to the client for a sale order.", "Orders, SO follow-up"),
     Term("Billing", ("billing", "bill", "billed", "bill done"),
          "Last step: the billing team bills the order (Bill DONE in the sheet), within 3 days.", "Orders, Team"),
     Term("On hold", ("on hold", "hold", "hold reason"),
@@ -76,13 +77,13 @@ TERMS: list[Term] = [
          "person for orders on hold.", "Orders, Team"),
     Term("Days open", ("days open",), "Days since the order date.", "Orders", True),
     Term("Sales person", ("sales person", "salesperson", "salesman"),
-         "The person who took the order (SALES PERSON column).", "Orders, Team, Clients, PO follow-up"),
+         "The person who took the order (SALES PERSON column).", "Orders, Team, Clients, SO follow-up"),
     Term("Quiet client", ("quiet", "quiet 30+ days", "quiet clients"),
          "A client who has not ordered for 30 days or more.", "Clients", True),
-    # ------------------------------------------------------------------ payments / PO follow-up
+    # ------------------------------------------------------------------ payments / SO follow-up
     Term("CRM", ("crm", "crm member", "caller", "callers"),
          "The calling team (Kiran, Suryansh, Lokesh) who follow up payments with clients. Each pending sale order is "
-         "assigned to one CRM member.", "Payments, PO follow-up"),
+         "assigned to one CRM member.", "Payments, SO follow-up"),
     Term("SO (sale order)", ("so", "sale order", "fwso"),
          "A sale order number like FWSO-08543/2627. One row of the payment follow-up sheet.", "Payments"),
     Term("Pending payment", ("pending payment", "pending payments", "pending"),
@@ -94,11 +95,11 @@ TERMS: list[Term] = [
          "Payment received (PAYMENT STATUS = RECIEVED).", "Payments", True),
     Term("Escalation (L1 / L2 / L3)", ("escalation", "l1", "l2", "l3", "escalated"),
          "How long a PO has waited: L1 5-7 days (caller reminds the client), L2 8-10 days (sales person and Kavita "
-         "told), L3 11+ days (cancel or collect, decision with Kavita).", "PO follow-up"),
+         "told), L3 11+ days (cancel or collect, decision with Kavita).", "SO follow-up"),
     Term("Past the limit", ("past limit", "past the limit", "limit"),
-         "A PO that has waited more than 10 days; it is at risk of cancellation.", "PO follow-up", True),
+         "A PO that has waited more than 10 days; it is at risk of cancellation.", "SO follow-up", True),
     Term("PO not sent", ("not sent", "po not sent", "po send"),
-         "A sale order whose PO was not sent to the client yet (PO SEND column).", "PO follow-up", True),
+         "A sale order whose PO was not sent to the client yet (PO SEND column).", "SO follow-up", True),
     # ------------------------------------------------------------------ enquiries
     Term("Enquiry", ("enquiry", "enquiries", "inquiry", "query"),
          "A customer-care case from the ENQUIRY SHEET (calls, parcel / transport, billing issues). It is solved only "
@@ -117,6 +118,46 @@ TERMS: list[Term] = [
          "Quality check found a real defect: the return is accepted.", "Sales returns", True),
     Term("90-day policy", ("policy", "90 day", "90-day", "return policy"),
          "A return is accepted only within 90 days of the bill date, and only for a genuine defect.", "Sales returns"),
+    # ------------------------------------------------------------------ merch (purchase side)
+    Term("Easy Trade", ("easy trade", "easytrade", "et"),
+         "The company's ERP (Easy Trade Plus). Purchase orders and purchase bills are entered there, and a sync copies "
+         "them into the Order Status workbook that the Merch pages read.", "PO tracker, Bills without PO, Purchase tracker"),
+    Term("Vendor visit", ("vendor visit", "vendor visits", "supplier visit", "order to vendors"),
+         "One row of the Order to vendors sheet: a supplier the merch team contacted, whether it was selected, and how "
+         "far it has got: PO details received, order placed, PO issued, PO sent to vendor.", "Vendor visits"),
+    Term("Selected / reworking", ("selected", "reworking", "rework"),
+         "On a vendor visit: Selected = the team will buy from this supplier; Reworking = samples or terms are being "
+         "redone; No = not selected.", "Vendor visits"),
+    Term("Sent, no PO found", ("sent no po", "sent, no po found", "no po found"),
+         "A supplier marked PO sent to vendor in the visit log, but no purchase order for it is in Easy Trade yet.",
+         "Vendor visits", True),
+    Term("PO tracker", ("po tracker", "purchase order tracker"),
+         "Every open purchase-order line from Easy Trade since 1 Oct 2026: ordered, received and pending pieces, and "
+         "the delivery date the vendor promised. Lines closed in Easy Trade are left out.", "PO tracker"),
+    Term("Vendor PO (purchase order)", ("vendor po", "vendor pos", "purchase order", "purchase orders"),
+         "An order Flo-Wing places with a vendor in Easy Trade (not the same as the PO on a client's sale order).",
+         "PO tracker, Purchase tracker"),
+    Term("Past delivery date", ("past delivery", "past delivery date", "late po", "late pos", "delivery date"),
+         "An open PO line whose promised delivery date has gone by with pieces still pending; the vendor is on the call "
+         "list.", "PO tracker", True),
+    Term("Pending pieces", ("pending pcs", "pending pieces", "pending qty"),
+         "Pieces ordered on a PO line minus pieces received against it. Most bills are entered without the PO link, so "
+         "pending is overstated until bills are matched to their PO.", "PO tracker", True),
+    Term("Rate difference", ("rate difference", "rate diff", "billed rate"),
+         "A PO line where the rate on the vendor's bill differs from the PO rate.", "PO tracker", True),
+    Term("Bill without PO", ("bill without po", "bills without po", "bills no po", "without po", "no po"),
+         "A purchase bill in Easy Trade that is not linked to any purchase order.", "Bills without PO, Purchase tracker", True),
+    Term("PO exists, not linked", ("not linked", "po exists", "po exists not linked", "unlinked"),
+         "A purchase bill for which a matching PO is in Easy Trade, but the bill was entered without linking it. Fix it "
+         "by linking the bill to that PO.", "Bills without PO, Purchase tracker", True),
+    Term("FLO Jaipur bills", ("flo jaipur", "own unit", "own bills"),
+         "Bills from FLO Jaipur, the company's own unit. They need no PO and are shown apart.", "Bills without PO"),
+    Term("Purchase tracker", ("purchase tracker",),
+         "Every purchase bill line since 1 Oct from Easy Trade, split into with PO, PO exists but not linked, and "
+         "without PO, by vendor, month, department, fabric and cut.", "Purchase tracker"),
+    Term("Merch", ("merch", "merchandising", "merchandiser"),
+         "The purchase side of the business: choosing suppliers, placing POs with vendors and receiving the goods. "
+         "Its pages are Vendor visits, PO tracker, Bills without PO and Purchase tracker.", "Sidebar"),
 ]
 
 MEANING = re.compile(

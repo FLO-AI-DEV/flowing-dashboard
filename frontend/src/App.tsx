@@ -17,6 +17,10 @@ const Clients = lazy(() => import("./pages/Clients"));
 const Enquiries = lazy(() => import("./pages/Enquiries"));
 const Payments = lazy(() => import("./pages/Payments"));
 const Returns = lazy(() => import("./pages/Returns"));
+const Vendors = lazy(() => import("./pages/Vendors"));
+const PoTracker = lazy(() => import("./pages/PoTracker"));
+const BillsNoPo = lazy(() => import("./pages/BillsNoPo"));
+const PurchaseTracker = lazy(() => import("./pages/PurchaseTracker"));
 const Landing = lazy(() => import("./landing/Landing"));
 
 function SignIn({ onDone }: { onDone: () => void }) {
@@ -121,6 +125,10 @@ function Dashboard() {
           <Route path="/enquiries" element={<Enquiries />} />
           <Route path="/payments" element={<Payments />} />
           <Route path="/returns" element={<Returns />} />
+          <Route path="/vendors" element={<Vendors />} />
+          <Route path="/po-tracker" element={<PoTracker />} />
+          <Route path="/bills-no-po" element={<BillsNoPo />} />
+          <Route path="/purchase" element={<PurchaseTracker />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>

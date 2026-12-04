@@ -91,8 +91,13 @@ def clean_text(s):
     return t.astype(str)
 
 
+_ISO_RE = re.compile(r"^\s*\d{4}-\d{1,2}-\d{1,2}")
+
+
 def _parse_one_date(v):
-    for dayfirst in (True, False):
+    # yyyy-mm-dd is never ambiguous, so it is read that way round first; everything else is dd/mm first.
+    order = (False, True) if _ISO_RE.match(str(v)) else (True, False)
+    for dayfirst in order:
         try:
             d = pd.to_datetime(v, dayfirst=dayfirst, errors="coerce")
         except Exception:

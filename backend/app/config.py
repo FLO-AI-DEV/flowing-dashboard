@@ -40,6 +40,34 @@ SHEET_REGISTRY: dict[str, dict] = {
         "source_id": "1YtzUTartI0f1gDWwLFNDKsbwyYLO1cHeEhCL0ZaYQnE",
         "tab": "PO LOG",
     },
+    "vendors": {
+        "name": "Orders to vendors",
+        # "Order to vendors" (owner po@flowingindia.com), tab "25-26" = the purchase-visit log. Small (about 1,000 rows): read
+        # directly, so share the sheet with the service account (Viewer).
+        "id": "1IM7wW2ev7TC-Ud08dHOXWiMOESVSRI9LILS2TaAoIO4",
+        "tab": "25-26",
+    },
+    "po_tracker": {
+        "name": "PO tracker",
+        # "Order Status (2026-2027)" (owner po@flowingindia.com), tab "PO Tracker (Easy Trade)" = one row per PO line, filled from
+        # Easy Trade from 1 Oct 2026 onward and never deleted from. Share the sheet with the service account (Viewer is enough to read).
+        "id": "1_qotGLwvg50KScUYij7sLYv7O2DANifLL-AhdGt0VzE",
+        "tab": "PO Tracker (Easy Trade)",
+    },
+    "bills_no_po": {
+        "name": "Bills without PO",
+        # Same "Order Status (2026-2027)" workbook: tabs "Bills without PO (Easy Trade)" and "Purchase by month (Easy Trade)",
+        # both written by the Easy Trade sync (backend/scripts/sync_easytrade.py).
+        "id": "1_qotGLwvg50KScUYij7sLYv7O2DANifLL-AhdGt0VzE",
+        "tab": "Bills without PO (Easy Trade)",
+    },
+    "purchase": {
+        "name": "Purchase tracker",
+        # Same "Order Status (2026-2027)" workbook, tab "Purchase (Easy Trade)": every purchase bill line since 1 Oct, with or without a PO
+        # (written by the Easy Trade sync).
+        "id": "1_qotGLwvg50KScUYij7sLYv7O2DANifLL-AhdGt0VzE",
+        "tab": "Purchase (Easy Trade)",
+    },
     "returns": {
         "name": "Sales returns",
         # SALES RETURN 2025-2026 (owner digital@flowingindia.com), tab "Quality Check Sheet" (~50,000 rows, headings on

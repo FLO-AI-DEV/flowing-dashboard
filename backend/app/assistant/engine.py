@@ -27,6 +27,7 @@ Fetch = Callable[[str, dict], dict]
 THRESHOLD = 1.0           # below this, the rules are not sure what was asked
 SOFT = {"new", "yearly", "annual", "fy", "all", "sheet", "overall", "qty", "mtr", "day"}
 SKIP_KEYS = {"meta", "options", "charts", "matrix", "heatmap", "lines", "top_repeat", "gauge", "schedule"}
+MERCH_PAGES = {"vendors", "po_tracker", "bills_no_po", "purchase"}
 SPECIAL_ROW = re.compile(r"^\(.*\)$|^(total|grand total)$", re.I)
 MAX_QUESTION = 500
 
@@ -82,7 +83,8 @@ def table_list(payload: dict) -> list[tuple[str, dict]]:
     def walk(o, name):
         if isinstance(o, dict):
             if isinstance(o.get("columns"), list) and isinstance(o.get("rows"), list):
-                out.append((name, o))
+                if all(isinstance(c, dict) for c in o["columns"]):    # a heat map's plain label lists are not a table
+                    out.append((name, o))
                 return
             for k, v in o.items():
                 if k not in SKIP_KEYS:
@@ -389,6 +391,33 @@ def parse(question: str, vocab: Vocabulary, today_month: str | None) -> Query:
         _add("orders")
     if re.search(r"\b(quiet|ordered more|repeat|last order|days since)\b", t):
         _add("clients")
+    # Merch (purchase side). The narrowest subject wins: it is checked last, so it ends up in front.
+    if re.search(r"\b(vendors?|vendor|suppliers?|merch\w*|easy ?trade)\b", t):
+        _add("po_tracker")
+        _add("purchase")
+    if re.search(r"\b(purchases?|purchased|bought|kharid\w*|buying)\b", t):
+        _front("purchase")
+    if re.search(r"\b(bills? without (a )?po|without (a )?po|no po|unlinked|not linked|link\w* (to|with) (a )?po)\b", t) \
+            and not re.search(r"\b(purchases?|purchased|bought)\b", t):
+        _front("bills_no_po")
+    if re.search(r"\b(po tracker|vendor pos?|purchase orders?|received|receiv\w*|pending (pcs|pieces)|delivery|"
+                 r"past delivery|due soon|order book|rate diff\w*)\b", t) \
+            and not re.search(r"\b(payments?|paise|collect\w*|so|fwso)\b", t):
+        _front("po_tracker")
+    if re.search(r"\b(visits?|visited|selected|selection|rework\w*|contacted|po sent to vendor)\b", t):
+        _front("vendors")
+    if any(e.type == "vendor" for e in q.entities) and not set(q.pages) & MERCH_PAGES:
+        _front("po_tracker")             # a vendor named with no page word: its open POs first
+        _add("purchase")
+    if q.pages[:1] and q.pages[0] in MERCH_PAGES:
+        # On the purchase side "PO" is a vendor purchase order, not the PO step of a client order or the SO follow-up
+        # page, and "overdue" means past the delivery date (the PO tracker says "late").
+        if any(e.type == "stage" and e.key == "po" for e in q.entities):
+            q.entities = [e for e in q.entities if not (e.type == "stage" and e.key == "po")]
+            q.toks.append("po")
+        # one Merch page answers ("purchase" and a PO's "order value" read alike, so the other pages would compete)
+        q.pages[:] = [q.pages[0]] + [p for p in q.pages[1:] if p not in MERCH_PAGES | {"po", "payments", "orders"}]
+        q.toks = ["late" if x == "overdue" else x for x in q.toks]
 
     # The enquiry sheet writes suppliers short ("kopal"), the order/dues sheets in full ("KOPAL (JAIPUR) MSME").
     # Use the form that fits the page the question is about.
@@ -635,7 +664,12 @@ class Assistant:
         out: list[Candidate] = []
         named_types = {e.type for e in q.entities}
         rank_dim = q.dims[0] if q.intent == "rank" and q.dims else None
+        # The purchase side answers only questions sent to it, and only it answers them, so "pending" or "orders
+        # this month" keep meaning what they meant before the Merch pages were added.
+        merch = bool(set(q.pages) & MERCH_PAGES)
         for page in PAGES:
+            if (page in MERCH_PAGES) != merch:
+                continue
             bonus = self._page_bonus(page, q)
             # KPIs: only when every name in the question can be applied as a filter on this page
             f = self._filters(page, q)

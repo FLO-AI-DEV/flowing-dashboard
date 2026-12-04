@@ -36,7 +36,8 @@ log = logging.getLogger(__name__)
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-flash-lite-latest"
-FACT_PAGES = ["home", "orders", "payments", "po", "enquiries", "returns", "team", "clients"]
+FACT_PAGES = ["home", "orders", "payments", "po", "enquiries", "returns", "team", "clients",
+              "vendors", "po_tracker", "bills_no_po", "purchase"]
 MAX_FACTS = 4000          # characters of page figures per question (details come from the tools)
 MAX_ROUNDS = 6            # model <-> tool round trips
 DEADLINE = float(os.getenv("ANALYST_DEADLINE", "20"))   # seconds for one question, all rounds included
@@ -65,8 +66,12 @@ Answer ONLY from FACTS, tool results (read live from the company's Google Sheets
 - If the data doesn't contain what is asked, say so in one line and name the page that would show it.
 - Meaning of a word: use GLOSSARY.
 - Pages: Today (orders today / this month / open / late, who must act), Orders (every open order and the step it waits
-  for: Mona's reply, PO, billing), Enquiries (customer care), PO follow-up and Payments (pending payments, CRM
-  follow-ups, escalation), Sales returns (GR, QC pass / fail), Team (sales people, step owners), Clients."""
+  for: Mona's reply, PO, billing), Enquiries (customer care), SO follow-up and Payments (pending payments, CRM
+  follow-ups, escalation), Sales returns (GR, QC pass / fail), Team (sales people, step owners), Clients.
+  Merch (purchase side, from Easy Trade): Vendor visits (suppliers contacted, selected, PO sent), PO tracker (vendor POs:
+  ordered / received / pending pcs, past delivery date), Bills without PO (bills to link to a PO), Purchase tracker
+  (everything bought since 1 Oct, with / without PO). A vendor PO is an order to a supplier; the PO on SO follow-up is
+  the client's payment request: never mix them up. Purchases are in pcs and rupees."""
 
 TOOLS = [{"functionDeclarations": [
     {"name": "calculate",

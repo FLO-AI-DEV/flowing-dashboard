@@ -9,14 +9,14 @@
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#eef1f6",
     "ios": {
-      "bundleIdentifier": "com.floindia.operations",
+      "bundleIdentifier": "com.floindia.flowing",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false
       }
     },
     "android": {
-      "package": "com.floindia.operations",
+      "package": "com.floindia.flowing",
       "adaptiveIcon": {
         "backgroundColor": "#1c2840",
         "foregroundImage": "./assets/android-icon-foreground.png",

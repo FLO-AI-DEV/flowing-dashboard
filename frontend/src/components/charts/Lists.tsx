@@ -18,17 +18,27 @@ function useGrow(dep: unknown, selector: string, axis: "x" | "y" = "x") {
 }
 
 /** Ranked list: who ranks. Biggest first, top item in the data hue, the rest in navy; share shown beside the value. */
-export function BarList({ items, money = false, unit = "", max = 8, tone = "accent", label, share = true, decimals = 0 }: { items: Slice[]; money?: boolean; unit?: string; max?: number; tone?: "accent" | "neg"; label: string; share?: boolean; decimals?: number }) {
+export function BarList({ items, money = false, unit = "", max = 8, tone = "accent", label, share = true, decimals = 0, onPick, picked }: { items: Slice[]; money?: boolean; unit?: string; max?: number; tone?: "accent" | "neg"; label: string; share?: boolean; decimals?: number; onPick?: (label: string) => void; picked?: string[] }) {
   const sorted = [...items].filter((i) => i.value > 0).sort((a, b) => b.value - a.value);
   const shown = sorted.slice(0, max);
   const total = sorted.reduce((a, b) => a + b.value, 0);
   const top = shown[0]?.value ?? 0;
   const ref = useGrow(items, ".fill");
+  const chosen = new Set(picked ?? []);
   if (!shown.length) return <div className="state">Nothing to rank for these filters.</div>;
   return (
     <div className="barlist" ref={ref} role="list" aria-label={label}>
       {shown.map((it, i) => (
-        <div className={`barlist-row${i === 0 ? (tone === "neg" ? " neg" : " top") : ""}`} key={it.label} role="listitem">
+        <div
+          className={`barlist-row${i === 0 ? (tone === "neg" ? " neg" : " top") : ""}${onPick ? " pickable" : ""}`}
+          key={it.label}
+          role={onPick ? "button" : "listitem"}
+          tabIndex={onPick ? 0 : undefined}
+          aria-label={onPick ? `Filter by ${titleCase(it.label)}` : undefined}
+          style={{ opacity: chosen.size && !chosen.has(it.label) ? 0.4 : 1 }}
+          onClick={onPick ? () => onPick(it.label) : undefined}
+          onKeyDown={onPick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(it.label); } } : undefined}
+        >
           <span className="name">{titleCase(it.label)}</span>
           <span className="v num">
             {money ? inrShort(it.value) : `${decimals ? it.value.toFixed(decimals) : fmtInt(it.value)}${unit === "%" ? "%" : unit ? ` ${unit}` : ""}`}

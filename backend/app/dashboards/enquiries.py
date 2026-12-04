@@ -41,7 +41,10 @@ ENQ_COLS = [
     Col("about", "ENQUIRY ABOUT", "ENQUIRY", "ENQUIRY TYPE"),
     Col("remark", "REMARK", "REMARKS", required=False),
     Col("given", "GIVEN", "GIVEN TO", required=False),
-    Col("status", "SOLVE/ PENDING", "SOLVE / PENDING", "STATUS"),
+    # The calls tab's status heading has been blanked before now. When no heading matches, take the column right after
+    # REMARK if its cells read like Solved / Pending / In process, so one cleared heading never drops the whole tab.
+    Col("status", "SOLVE/ PENDING", "SOLVE / PENDING", "STATUS",
+        after="remark", expect=("SOLVED", "SOLVE", "PENDING", "IN PROCESS", "PROCESS", "DONE")),
     Col("follow", "FOLLOW UP", "FOLLOW UP -1", "FOLLOW UP 1", required=False),
     Col("reply", "CLIENT REPLY", required=False),
     # added by the team in Nov 2026 (dropdown / typed / filled by script); all optional so old layouts still load
@@ -127,6 +130,9 @@ def parse_enquiries(tab_grids: list[tuple[str, str, list]], today=None) -> dict:
             issues.append(notice(f"{tab}: layout changed - {', '.join(e.missing)} not found. "
                                  "That tab is left out until it is fixed.", "warning"))
             continue
+        if "status" in _lay.inferred:
+            issues.append(notice(f"{tab}: the heading over the Solve / Pending column is blank in the sheet. It is being read "
+                                 "by position for now - type the heading back so it cannot be read wrongly.", "info"))
         df["source"] = label
         frames.append(df)
     cols = [c.field for c in ENQ_COLS] + ["source"]
