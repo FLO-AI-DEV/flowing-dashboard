@@ -41,8 +41,9 @@ DEFAULT_MODEL = "gemini-flash-lite-latest"
 FACT_PAGES = ["home", "orders", "payments", "po", "enquiries", "returns", "team", "clients",
               "vendors", "po_tracker", "bills_no_po", "purchase"]
 MAX_FACTS = 4000          # characters of page figures per question (details come from the tools)
-MAX_ROUNDS = 6            # model <-> tool round trips
-DEADLINE = float(os.getenv("ANALYST_DEADLINE", "20"))   # seconds for one question, all rounds included
+THINKING = ({"thinkingBudget": 0}, {"thinkingLevel": "minimal"})   # Gemini 2.5 way, Gemini 3 way; then none
+MAX_ROUNDS = 3            # look-up rounds; the round after that must answer (each round is a full Gemini call)
+DEADLINE = float(os.getenv("ANALYST_DEADLINE", "12"))   # seconds for one question, all rounds included
 
 # Questions that need arithmetic or reasoning go straight to the analyst when it is on.
 CALC = re.compile(
@@ -59,6 +60,8 @@ Answer ONLY from FACTS, tool results (read live from the company's Google Sheets
   table and column names. Names in the sheets are spelt many ways: filter with 'contains' on a short part of the name
   ("client contains atipoorv"). If a tool returns notes or close values, call it again with the right value.
 - Don't know which table? search_rows with the name or words. Nothing in the tables? search_rows with scope "all".
+- Be quick: if FACTS already answers, answer straight away with no tool. Otherwise ask for everything you need in ONE
+  round (several calls at once are fine), at most 2 rounds in all. Never repeat a look-up you have already made.
 - For ANY arithmetic (sum, difference, %, average, ratio, per-unit) call the calculate tool. Never compute in your head.
 - Every number you write must come from FACTS, a tool result or calculate.
 - Money: rupees in Indian style (₹12.34 L, ₹1.23 Cr, ₹45,600). Orders in sets, returns in pcs. Bold the key figure.
@@ -253,6 +256,7 @@ class GeminiAnalyst:
         self.session = session or requests.Session()
         self.tools = tools
         self.deadline = deadline
+        self._thinking = 0                    # which THINKING setting this model accepts
 
     @classmethod
     def from_env(cls, tools: DataTools | None = None) -> "GeminiAnalyst | None":
@@ -263,10 +267,23 @@ class GeminiAnalyst:
             return None
         return cls(key, os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_MODEL, tools=tools)
 
+    def _send(self, url: str, body: dict, timeout: float, **kw):
+        """POSTs with thinking turned down (a thinking model takes seconds per round before it writes a word). Models
+        name this setting differently: one Google refuses (400) is dropped for the next way, and remembered."""
+        while True:
+            cfg = THINKING[self._thinking] if self._thinking < len(THINKING) else None
+            sent = body if cfg is None else {**body, "generationConfig": {**body.get("generationConfig", {}), "thinkingConfig": cfg}}
+            r = self.session.post(url, json=sent, timeout=timeout,
+                                  headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"}, **kw)
+            if r.status_code != 400 or cfg is None:
+                return r
+            log.warning("Gemini refused thinkingConfig %s; trying the next way", cfg)
+            r.close()
+            self._thinking += 1
+
     def _post(self, body: dict, timeout: float) -> dict | None:
         try:
-            r = self.session.post(API.format(model=self.model), json=body, timeout=timeout,
-                                  headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"})
+            r = self._send(API.format(model=self.model), body, timeout)
         except Exception as e:  # noqa: BLE001
             log.warning("Gemini call failed: %s", type(e).__name__)
             return None
@@ -281,8 +298,7 @@ class GeminiAnalyst:
     def _stream(self, body: dict, timeout: float, emit) -> dict | None:
         """Like _post, but Gemini's words are passed to emit("delta", text) as they arrive. Returns the whole content."""
         try:
-            r = self.session.post(STREAM_API.format(model=self.model), json=body, timeout=timeout, stream=True,
-                                  headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"})
+            r = self._send(STREAM_API.format(model=self.model), body, timeout, stream=True)
         except Exception as e:  # noqa: BLE001
             log.warning("Gemini call failed: %s", type(e).__name__)
             return None
@@ -353,11 +369,15 @@ class GeminiAnalyst:
                 "generationConfig": {"temperature": 0.1, "maxOutputTokens": 400}}
         sources = [facts, question] + [a for _, a in history[-4:]]
         checked = False
-        for _ in range(MAX_ROUNDS + 1):
+        done: dict[str, dict] = {}                  # look-ups already made in this question
+        for rnd in range(MAX_ROUNDS + 1):
             left = self.deadline - (time.monotonic() - started)
             if left < 2:
                 log.warning("analyst ran out of time")
                 return None
+            if rnd == MAX_ROUNDS or (rnd and left < 5):
+                # last round (or little time left): no more look-ups, answer from what it has
+                body["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
             content = self._stream(body, min(self.timeout, left), emit) if emit else self._post(body, min(self.timeout, left))
             if not content:
                 return None
@@ -387,9 +407,15 @@ class GeminiAnalyst:
             body["contents"].append({"role": "model", "parts": parts})
             replies = []
             for call in calls[:4]:
+                same = json.dumps(call, sort_keys=True, default=str)
+                if same in done:                    # it asked for this already: don't run it again, push it to answer
+                    replies.append({"functionResponse": {"name": call.get("name", ""), "response": {
+                        "note": "You already made exactly this look-up; its result is above. Answer now from it."}}})
+                    continue
                 if emit:
                     emit("status", _tool_status(call))
                 result = self._run_tool(call)
+                done[same] = result
                 dumped = json.dumps(result, ensure_ascii=False, default=str)
                 if len(dumped) > 6000:                     # keep each round small and fast
                     result = {"truncated": True, "partial": dumped[:6000]}

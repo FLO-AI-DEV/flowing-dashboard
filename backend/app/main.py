@@ -784,10 +784,16 @@ def _answer(body: ChatIn, history: list, emit=None) -> dict:
         out = _analyst_reply(body.message, history, emit)
         if out is not None:
             return out
+        rules = get_assistant().answer(body.message, body.context)
+        return rules | {"answer": rules.get("answer", "") + _QUICK_NOTE}
     rules = get_assistant().answer(body.message, body.context)
     if not rules.get("understood"):
         return _analyst_reply(body.message, history, emit) or rules
     return rules
+
+
+_QUICK_NOTE = ("\n\n_The detailed look-up took too long, so this is the quick answer. Ask a narrower question, or open the "
+               "page for the full list._")
 
 
 def _build_defaults():
