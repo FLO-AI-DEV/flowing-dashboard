@@ -121,7 +121,7 @@ TERMS: list[Term] = [
     # ------------------------------------------------------------------ merch (purchase side)
     Term("Easy Trade", ("easy trade", "easytrade", "et"),
          "The company's ERP (Easy Trade Plus). Purchase orders and purchase bills are entered there, and a sync copies "
-         "them into the Order Status workbook that the Merch pages read.", "PO tracker, Bills without PO, Purchase tracker"),
+         "them into the Order Status workbook that the Merchandise pages read.", "PO tracker, Bills without PO, Purchase tracker"),
     Term("Vendor visit", ("vendor visit", "vendor visits", "supplier visit", "order to vendors"),
          "One row of the Order to vendors sheet: a supplier the merch team contacted, whether it was selected, and how "
          "far it has got: PO details received, order placed, PO issued, PO sent to vendor.", "Vendor visits"),
@@ -155,7 +155,7 @@ TERMS: list[Term] = [
     Term("Purchase tracker", ("purchase tracker",),
          "Every purchase bill line since 1 Oct from Easy Trade, split into with PO, PO exists but not linked, and "
          "without PO, by vendor, month, department, fabric and cut.", "Purchase tracker"),
-    Term("Merch", ("merch", "merchandising", "merchandiser"),
+    Term("Merchandise", ("merchandise", "merch", "merchandising", "merchandiser"),
          "The purchase side of the business: choosing suppliers, placing POs with vendors and receiving the goods. "
          "Its pages are Vendor visits, PO tracker, Bills without PO and Purchase tracker.", "Sidebar"),
 ]

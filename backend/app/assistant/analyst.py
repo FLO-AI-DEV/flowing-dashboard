@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -68,7 +69,7 @@ Answer ONLY from FACTS, tool results (read live from the company's Google Sheets
 - Pages: Today (orders today / this month / open / late, who must act), Orders (every open order and the step it waits
   for: Mona's reply, PO, billing), Enquiries (customer care), SO follow-up and Payments (pending payments, CRM
   follow-ups, escalation), Sales returns (GR, QC pass / fail), Team (sales people, step owners), Clients.
-  Merch (purchase side, from Easy Trade): Vendor visits (suppliers contacted, selected, PO sent), PO tracker (vendor POs:
+  Merchandise (purchase side, from Easy Trade): Vendor visits (suppliers contacted, selected, PO sent), PO tracker (vendor POs:
   ordered / received / pending pcs, past delivery date), Bills without PO (bills to link to a PO), Purchase tracker
   (everything bought since 1 Oct, with / without PO). A vendor PO is an order to a supplier; the PO on SO follow-up is
   the client's payment request: never mix them up. Purchases are in pcs and rupees."""
@@ -142,6 +143,14 @@ def build_facts(assistant, question: str, today_month: str | None) -> tuple[str,
     if named or q.months:
         out.append(f"Question mentions: {', '.join(named + q.months)}.")
     size = len(out[0])
+
+    def prefetch(page):
+        try:
+            snap.get(page, assistant._filters(page, q) or {})
+        except Exception:  # noqa: BLE001 - reported in the loop below
+            pass
+    with ThreadPoolExecutor(max_workers=6) as pool:     # the pages at once, not one after another
+        list(pool.map(prefetch, pages))
     for page in pages:
         f = assistant._filters(page, q) or {}
         try:

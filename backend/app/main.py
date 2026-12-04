@@ -191,6 +191,9 @@ def status():
 @app.post("/api/refresh", dependencies=[Depends(require_auth)])
 def refresh():
     done = get_store().refresh()
+    if done:
+        with _fetched_lock:
+            _fetched.clear()          # the assistant's copies of the pages too
     return {"refreshed": done, "cooldown": get_settings().refresh_cooldown}
 
 
@@ -260,12 +263,10 @@ def vendor_orders():
     """Vendor visits: how far each supplier visit has got (selected, PO details, order, PO issued, PO sent), what is
     stuck, and which sent-to-vendor suppliers have turned into purchase orders in Easy Trade."""
     store = get_store()
-    ds = store.vendors_dataset()
+    both = store.datasets(["vendors", "po_tracker"])      # both sheets at once
+    ds = both["vendors"]
     d = _need(ds)
-    try:                                   # the PO tracker is optional here: without it the handover is just empty
-        po = store.po_tracker_dataset().data
-    except Exception:
-        po = None
+    po = both["po_tracker"].data           # the PO tracker is optional here: without it the handover is just empty
     return _envelope(vends.vendors_dashboard(d, po), ds)
 
 
@@ -284,7 +285,7 @@ def po_tracker(vendor: Multi = [], city: Multi = [], omonth: Multi = [], dmonth:
 
 @app.get("/api/bills-no-po", dependencies=[Depends(require_auth)])
 def bills_no_po():
-    """Merch: purchase bills that are not linked to a PO (so the team can link them), and how much of the purchase a PO covers."""
+    """Merchandise: purchase bills that are not linked to a PO (so the team can link them), and how much of the purchase a PO covers."""
     ds = get_store().bills_dataset()
     d = _need(ds)
     return _envelope(bnp.bills_dashboard(d["bills"], pd.DataFrame()), ds)
@@ -292,7 +293,7 @@ def bills_no_po():
 
 @app.get("/api/purchase", dependencies=[Depends(require_auth)])
 def purchase(vendor: Multi = [], city: Multi = [], month: Multi = [], dept: Multi = [], fabric: Multi = [], pattern: Multi = [], mode: str = "total"):
-    """Merch purchase tracker: everything bought, with and without a PO, by vendor, month and mix. mode = total | with | without."""
+    """Merchandise purchase tracker: everything bought, with and without a PO, by vendor, month and mix. mode = total | with | without."""
     ds = get_store().purchase_dataset()
     d = _need(ds)
     f = {"vendor": _clean(vendor), "city": _clean(city), "month": _clean(month), "dept": _clean(dept), "fabric": _clean(fabric), "pattern": _clean(pattern)}
@@ -486,8 +487,29 @@ def alerts():
 
 
 # ------------------------------------------------------------------------------------------------ assistant
+_FETCH_TTL = 30          # seconds; the sheets themselves are re-read at most once a minute (LIVE_TTL)
+_fetched: dict = {}
+_fetched_lock = threading.Lock()
+
+
 def _assistant_fetch(page: str, filters: dict) -> dict:
-    """The assistant reads the dashboard only through the same read-only functions the pages call."""
+    """The assistant reads the dashboard only through the same read-only functions the pages call. A page it built in
+    the last few seconds is reused, so each question does not rebuild all twelve pages."""
+    key = (page, json.dumps(filters, sort_keys=True))
+    now = time.time()
+    with _fetched_lock:
+        hit = _fetched.get(key)
+    if hit and now - hit[0] < _FETCH_TTL:
+        return hit[1]
+    out = _assistant_page(page, filters)
+    with _fetched_lock:
+        if len(_fetched) > 300:
+            _fetched.clear()
+        _fetched[key] = (now, out)
+    return out
+
+
+def _assistant_page(page: str, filters: dict) -> dict:
     one = {k: (v[0] if v else "") for k, v in filters.items()}
     if page == "home":
         return home(**filters)
@@ -593,6 +615,8 @@ def chat(body: ChatIn):
     """
     history = CHAT_MEMORY.history(body.session_id)
     out = glossary.answer(body.message)
+    if out is None:
+        out = _quick(body.message)       # greetings and short summaries read one or two sheets, not all eight
     key = None
     if out is None and not history:
         try:
@@ -688,9 +712,6 @@ def _quick(message: str) -> dict | None:
 
 
 def _answer(body: ChatIn, history: list) -> dict:
-    quick = _quick(body.message)
-    if quick is not None:
-        return quick
     follow_up = bool(history) and len(body.message.split()) <= 4      # "and late?", "uska total?"
     if get_analyst() is not None and (wants_analysis(body.message) or follow_up):
         out = _analyst_reply(body.message, history)

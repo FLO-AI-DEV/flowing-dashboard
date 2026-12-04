@@ -18,7 +18,7 @@ export const NAV = [
     { to: "/team", label: "Team", icon: Users },
     { to: "/clients", label: "Clients", icon: Building2 },
   ] },
-  { group: "Merch", items: [
+  { group: "Merchandise", items: [
     { to: "/vendors", label: "Vendor visits", icon: Truck },
     { to: "/po-tracker", label: "PO tracker", icon: ClipboardList },
     { to: "/bills-no-po", label: "Bills without PO", icon: FileQuestion },

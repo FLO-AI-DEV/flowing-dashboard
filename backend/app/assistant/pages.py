@@ -122,7 +122,7 @@ FEATURES = [
      "device."),
     ({"sidebar", "menu", "collapse", "navigation", "nav"},
      "Pages are in the sidebar on the left: Today, Orders, Enquiries, SO follow-up, Sales returns, Team and "
-     "Clients under CRM, and Vendor visits, PO tracker, Bills without PO and Purchase tracker under Merch. On a "
+     "Clients under CRM, and Vendor visits, PO tracker, Bills without PO and Purchase tracker under Merchandise. On a "
      "phone, open it with the ☰ menu button."),
     ({"whatsapp", "nudge", "nudges", "send", "remind", "reminder"},
      "The **Send** buttons add a WhatsApp reminder for the right people to the nudges sheet, and Iris sends it from "

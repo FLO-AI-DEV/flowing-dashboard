@@ -154,7 +154,7 @@ export default function Home() {
                   const check = pot.data!.ops.exceptions_by_vendor.reduce((a, v) => a + v.count, 0);
                   return (
                     <SheetCard
-                      dept="Merch"
+                      dept="Merchandise"
                       title="PO tracker"
                       to="/po-tracker"
                       tone={lateN > 0 ? "bad" : check > 0 || Number(k("soon")?.value ?? 0) > 0 ? "warn" : "good"}
@@ -172,7 +172,7 @@ export default function Home() {
                   const tone = t.nopo.bills > 0 ? "bad" : t.link.bills > 0 ? "warn" : "good";
                   return (
                     <SheetCard
-                      dept="Merch"
+                      dept="Merchandise"
                       title="Bills without PO"
                       to="/bills-no-po"
                       tone={tone}
@@ -189,7 +189,7 @@ export default function Home() {
                   const pct = s.total.value ? Math.round((s.with.value / s.total.value) * 100) : 0;
                   return (
                     <SheetCard
-                      dept="Merch"
+                      dept="Merchandise"
                       title="Purchase tracker"
                       to="/purchase"
                       tone={pct >= 80 ? "good" : pct >= 40 ? "warn" : "bad"}

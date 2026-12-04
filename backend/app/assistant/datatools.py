@@ -121,17 +121,17 @@ class DataTools:
         self.store = store
         self._lock = threading.Lock()
         self._cache: tuple[str, dict] | None = None
-        self._pool = ThreadPoolExecutor(max_workers=6)
+        self._pool = ThreadPoolExecutor(max_workers=8)
 
     # ------------------------------------------------------------------------------------------- tables
     def _datasets(self):
-        ds = self.store.datasets(["orders", "payments", "enquiries"])
-        ds["returns"] = self.store.returns_dataset("fy")
-        ds["vendors"] = self.store.vendors_dataset()
-        ds["po_tracker"] = self.store.po_tracker_dataset()
-        ds["bills_no_po"] = self.store.bills_dataset()
-        ds["purchase"] = self.store.purchase_dataset()
-        return ds
+        # All eight at once: one after another, a cold start waited for the sum of every sheet's read time.
+        loads = {"orders": lambda: self.store.dataset("orders"), "payments": lambda: self.store.dataset("payments"),
+                 "enquiries": lambda: self.store.dataset("enquiries"), "returns": lambda: self.store.returns_dataset("fy"),
+                 "vendors": self.store.vendors_dataset, "po_tracker": self.store.po_tracker_dataset,
+                 "bills_no_po": self.store.bills_dataset, "purchase": self.store.purchase_dataset}
+        futures = {k: self._pool.submit(f) for k, f in loads.items()}
+        return {k: f.result() for k, f in futures.items()}
 
     def all_tabs(self, kind) -> list[str]:
         return [t for t, _ in self.store.tabs(SHEET_REGISTRY[kind]["id"])]
@@ -489,7 +489,7 @@ def _data(ds: dict, kind: str, *path: str) -> pd.DataFrame | None:
 
 
 def _merch_tables(ds: dict, out: dict):
-    """Purchase side: the same parsed rows the Merch pages use."""
+    """Purchase side: the same parsed rows the Merchandise pages use."""
     v = _data(ds, "vendors", "visits")
     if v is not None:
         out["vendor_visits"] = pd.DataFrame({

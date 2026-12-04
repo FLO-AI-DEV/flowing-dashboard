@@ -13,6 +13,7 @@ Nothing here writes anywhere, and all numbers come from the fetch callback, i.e.
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Callable
 
@@ -116,6 +117,14 @@ class Vocabulary:
         self.months: list[str] = []
         self.labels: set[str] = set()
         self.errors: dict[str, str] = {}
+
+        def prefetch(page):
+            try:
+                snap.get(page)
+            except DataUnavailable:
+                pass                                   # recorded in the loop below
+        with ThreadPoolExecutor(max_workers=6) as pool:   # every page at once, not one after another
+            list(pool.map(prefetch, PAGES))
         for page in PAGES:
             try:
                 data = snap.get(page)
