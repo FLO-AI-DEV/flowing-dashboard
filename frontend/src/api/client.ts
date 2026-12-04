@@ -27,10 +27,16 @@ export function tokenExpiry(token: string | null): number {
   }
 }
 
+/** Where the last data shown is saved in this browser (see main.tsx). Removed with the sign-in. */
+export const PERSIST_KEY = "flo-data";
+
 export function setToken(token: string | null) {
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    else {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(PERSIST_KEY);
+    }
   } catch {
     /* storage blocked: the session still works until reload */
   }

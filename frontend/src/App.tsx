@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, getToken, setToken, tokenExpiry } from "./api/client";
 import { useHealth, useStatus } from "./api/hooks";
@@ -150,15 +151,17 @@ function hasLiveToken(): boolean {
 
 export default function App() {
   const health = useHealth();
+  const qc = useQueryClient();
   const [signedIn, setSignedIn] = useState(hasLiveToken);
   useEffect(() => {
     const out = () => {
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "/health" });   // no data is kept after sign-out
       setToken(null);
       setSignedIn(false);
     };
     window.addEventListener("flo:signed-out", out);
     return () => window.removeEventListener("flo:signed-out", out);
-  }, []);
+  }, [qc]);
   // A tab left open past the token's expiry asks for the password again, without waiting for a failed request.
   useEffect(() => {
     if (!signedIn) return;
