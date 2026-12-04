@@ -26,7 +26,7 @@ PAGES: dict[str, Page] = {p.key: p for p in [
          {"month": "month", "channel": "channel", "sales_person": "sales_person", "stage": "stage"}, 1),
     Page("home", "Today", "/", ("today", "today page", "home", "home page", "overview", "main page", "summary"),
          "The owner's one screen: orders today, orders this month, open orders and late orders, where orders are "
-         "waiting (the pipeline), the daily close by channel, and who needs to act now (orders and PO follow-up).",
+         "waiting (the pipeline), the daily close by channel, and who needs to act now (orders and SO follow-up).",
          {"month": "month", "channel": "channel", "sales_person": "sales_person"}, 2),
     Page("team", "Team", "/team", ("team page", "team", "sales team", "staff"),
          "One row per sales person (orders, sets, clients, open, late, average days to bill), one row per step owner "
@@ -36,13 +36,13 @@ PAGES: dict[str, Page] = {p.key: p for p in [
          "One row per client: orders, sets, open orders, sales person, last order and days since the last order, "
          "plus how many clients ordered more than once and how many have been quiet for 30+ days.",
          {"channel": "channel", "sales_person": "sales_person"}, 4),
-    Page("payments", "PO follow-up", "/payments", ("payments page", "payment follow up", "payment followup",
+    Page("payments", "SO follow-up", "/payments", ("payments page", "so follow up", "payment follow up", "payment followup",
                                                "pending payments", "collections"),
          "The CRM payment follow-up sheet: pending payments (₹), orders not followed up, collected and cancelled this "
          "month, one row per CRM member and every pending payment with its client, SO, amount and last follow-up.",
          {"owner": "crm", "sales_person": "sales_person"}, 5),
-    Page("po", "PO follow-up", "/payments", ("po follow up", "po followup", "po page", "escalation", "callers"),
-         "PO follow-up: open POs, those due in 7 days, overdue and past the limit, the escalation levels, POs whose "
+    Page("po", "SO follow-up", "/payments", ("so follow up", "sofollow up", "po follow up", "po followup", "po page", "escalation", "callers"),
+         "SO follow-up: open POs, those due in 7 days, overdue and past the limit, the escalation levels, POs whose "
          "PO was not sent, and one row per caller (CRM member) and per sales person.",
          {}, 6),
     Page("enquiries", "Enquiries", "/enquiries", ("enquiries page", "enquiry page", "enquiries", "enquiry",
@@ -97,7 +97,7 @@ FEATURES = [
      "Use the moon / sun button in the top bar to switch between dark and light mode. By default it follows your "
      "device."),
     ({"sidebar", "menu", "collapse", "navigation", "nav"},
-     "Pages are in the sidebar on the left: Today, Orders, Enquiries, PO follow-up, Sales returns, Team and "
+     "Pages are in the sidebar on the left: Today, Orders, Enquiries, SO follow-up, Sales returns, Team and "
      "Clients. On a phone, open it with the ☰ menu button."),
     ({"whatsapp", "nudge", "nudges", "send", "remind", "reminder"},
      "The **Send** buttons add a WhatsApp reminder for the right people to the nudges sheet, and Iris sends it from "
@@ -111,5 +111,5 @@ FEATURES = [
 
 HELP = ("I answer questions about the numbers and pages of this dashboard, in English or Hinglish. Ask about "
         "orders (today, this month, open, late, on hold), who must act, a sales person, client, channel or month, "
-        "pending payments and PO follow-up, customer enquiries and sales returns. Add “in one word” for just the "
+        "pending payments and SO follow-up, customer enquiries and sales returns. Add “in one word” for just the "
         "number, or “in detail” for a breakdown.")

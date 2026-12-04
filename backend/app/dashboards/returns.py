@@ -155,7 +155,7 @@ def returns_dashboard(data, today=None, window: str = "", box: str = "", client:
     base = {"title": "Sales returns", "notices": data.get("issues", []), "window": data.get("window", {}),
             "policy_days": POLICY_DAYS, "box": box if box in BOX_KEYS else ""}
     if d.empty:
-        return base | {"kpis": [], "boxes": [], "pending": table(pd.DataFrame()), "months": table(pd.DataFrame()),
+        return base | {"trend": {"categories": [], "series": []}, "top_clients": {"categories": [], "series": []}, "kpis": [], "boxes": [], "pending": table(pd.DataFrame()), "months": table(pd.DataFrame()),
                        "clients": table(pd.DataFrame()), "reasons": [], "policy": table(pd.DataFrame())}
     pcs, ok, bad, unm = (float(d[k].sum()) for k in ("qty", "pass_n", "fail_n", "unmarked_n"))
     pend = pending_calls(d)
@@ -212,7 +212,13 @@ def returns_dashboard(data, today=None, window: str = "", box: str = "", client:
                            "Bill age at return": over["bill_age"].astype(int), "Pieces": over["qty"].astype(int), "QC": over.apply(
                                lambda r: "fail" if r["fail_n"] and not r["pass_n"] else "pass" if r["pass_n"] and not r["fail_n"] else "mixed", axis=1),
                            "Reason noted": over["reason_text"]}) if len(over) else pd.DataFrame()
+    trend = {"categories": months["Month"].tolist(), "series": [{"name": "QC pass", "values": months["QC pass"].astype(float).tolist()},
+                                                                  {"name": "QC fail", "values": months["QC fail"].astype(float).tolist()}]}
+    top = clients.head(8)
+    top_clients = {"categories": top["Client"].tolist(), "series": [{"name": "QC pass", "values": top["QC pass"].astype(float).tolist()},
+                                                                      {"name": "QC fail", "values": top["QC fail"].astype(float).tolist()}]} if len(top) else {"categories": [], "series": []}
     return base | {
+        "trend": trend, "top_clients": top_clients,
         "kpis": kpis, "boxes": boxes, "reasons": reasons,
         "pending": pending_tbl, "pending_total": int(len(shown)),
         "months": table(months, sort=False, title="By month", fmt={"Month": "text", "Fail %": "pct", "Pass lines called %": "pct"}),

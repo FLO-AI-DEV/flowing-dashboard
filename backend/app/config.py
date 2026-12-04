@@ -40,6 +40,34 @@ SHEET_REGISTRY: dict[str, dict] = {
         "source_id": "1YtzUTartI0f1gDWwLFNDKsbwyYLO1cHeEhCL0ZaYQnE",
         "tab": "PO LOG",
     },
+    "vendors": {
+        "name": "Orders to vendors",
+        # "Order to vendors" (owner po@flowingindia.com), tab "25-26" = the purchase-visit log. Small (about 1,000 rows): read
+        # directly, so share the sheet with the service account (Viewer).
+        "id": "1IM7wW2ev7TC-Ud08dHOXWiMOESVSRI9LILS2TaAoIO4",
+        "tab": "25-26",
+    },
+    "po_tracker": {
+        "name": "PO tracker",
+        # "Order Status (2026-2027)" (owner po@flowingindia.com), tab "PO Tracker (Easy Trade)" = one row per PO line, filled from
+        # Easy Trade from 1 Oct 2026 onward and never deleted from. Share the sheet with the service account (Viewer is enough to read).
+        "id": "1_qotGLwvg50KScUYij7sLYv7O2DANifLL-AhdGt0VzE",
+        "tab": "PO Tracker (Easy Trade)",
+    },
+    "bills_no_po": {
+        "name": "Bills without PO",
+        # Same "Order Status (2026-2027)" workbook: tabs "Bills without PO (Easy Trade)" and "Purchase by month (Easy Trade)",
+        # both written by the Easy Trade sync (backend/scripts/sync_easytrade.py).
+        "id": "1_qotGLwvg50KScUYij7sLYv7O2DANifLL-AhdGt0VzE",
+        "tab": "Bills without PO (Easy Trade)",
+    },
+    "purchase": {
+        "name": "Purchase tracker",
+        # Same "Order Status (2026-2027)" workbook, tab "Purchase (Easy Trade)": every purchase bill line since 1 Oct, with or without a PO
+        # (written by the Easy Trade sync).
+        "id": "1_qotGLwvg50KScUYij7sLYv7O2DANifLL-AhdGt0VzE",
+        "tab": "Purchase (Easy Trade)",
+    },
     "returns": {
         "name": "Sales returns",
         # SALES RETURN 2025-2026 (owner digital@flowingindia.com), tab "Quality Check Sheet" (~50,000 rows, headings on
@@ -60,7 +88,7 @@ class Settings:
     refresh_cooldown: int = 15                  # minimum seconds between two forced refreshes
     passcode: str | None = None                 # when set, the API requires a login
     token_secret: str = "dev-only-secret"
-    token_hours: int = 24
+    token_hours: int = 24 * 14
     cors_origins: list[str] = field(default_factory=list)
 
 
@@ -80,8 +108,6 @@ def _load_service_account() -> dict | None:
 
 def _load_dotenv() -> None:
     """Minimal .env reader (KEY=VALUE lines) so local runs need no extra package."""
-    if os.getenv("FLO_SKIP_DOTENV") == "1":     # the test suite runs on demo data, whatever is in .env
-        return
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env_path = os.path.join(here, ".env")
     if not os.path.isfile(env_path):
@@ -128,6 +154,6 @@ def get_settings() -> Settings:
         refresh_cooldown=int(os.getenv("REFRESH_COOLDOWN_SECONDS", "15")),
         passcode=os.getenv("DASHBOARD_PASSCODE") or None,
         token_secret=_token_secret(sa),
-        token_hours=int(os.getenv("TOKEN_HOURS", "24")),
+        token_hours=int(os.getenv("TOKEN_HOURS", str(24 * 14))),
         cors_origins=origins,
     )

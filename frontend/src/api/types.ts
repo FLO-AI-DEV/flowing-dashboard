@@ -329,4 +329,223 @@ export interface ReturnsData extends Envelope {
   clients: TableData;
   policy: TableData;
   ratios?: { pass_pct: number; fail_pct: number; called_pct: number; policy_pct: number };
+  trend: SeriesChart;
+  top_clients: SeriesChart;
 }
+
+export interface SupplierVisit {
+  supplier: string;
+  city: string;
+  date: string;
+  visited: string;
+  days: number;
+  status: "sent" | "waiting" | "rework" | "no" | "pending";
+  step: string;
+  remarks: string;
+  pcs: number;
+  via: string;
+  et: { pos: number; pcs: number; value: number; pending: number } | null;
+}
+
+export interface VendorsOps {
+  suppliers: SupplierVisit[];
+  kpis: Kpi[];
+  highlights: Highlight[];
+  funnel: SeriesChart;
+  stuck: SeriesChart;
+  pending: TableData;
+  rework: TableData;
+  nopo: TableData;
+}
+
+export interface VendorsMgmt {
+  convert_via: SeriesChart;
+  convert_city: SeriesChart;
+  sent_stats: { sent: number; with_po: number };
+  kpis: Kpi[];
+  highlights: Highlight[];
+  months: SeriesChart;
+  cities: Slice[];
+  by_city: TableData;
+  by_via: TableData;
+  handover: TableData;
+}
+
+export interface VendorsData extends Envelope {
+  title: string;
+  notices: Notice[];
+  stages: string[];
+  complete_upto: string | null;
+  latest?: string;
+  ops: VendorsOps;
+  mgmt: VendorsMgmt;
+}
+
+export interface Highlight {
+  text: string;
+  tone?: "alert" | "good" | null;
+}
+
+export interface Breakdown {
+  key: string;
+  label: string;
+  table: TableData;
+}
+
+export interface PoCard {
+  po: string;
+  vendor: string;
+  city: string;
+  status: "late" | "soon" | "ok";
+  days_late: number;
+  due_in: number | null;
+  promised: string;
+  ordered: number;
+  received: number;
+  pending: number;
+  value: number;
+  lines: number;
+  lines_late: number;
+  designs: { design: string; dept: string; ordered: number; received: number; pending: number; promised: string; late: number }[];
+}
+
+export interface PoTrackerOps {
+  exceptions_by_vendor: { vendor: string; count: number; pos: { po: string; lines: { design: string; issue: string; rate: number; billed: number | null; ordered: number; received: number }[] }[] }[];
+  timeline: { buckets: { key: string; label: string; sub: string; pcs: number; orders: number; value: number; vendors: { vendor: string; pcs: number; value: number; pos: { po: string; pcs: number; value: number; date: string }[] }[] }[] };
+  pos: PoCard[];
+  kpis: Kpi[];
+  highlights: Highlight[];
+  labels: { soon: string; overdue: string };
+  aging: SeriesChart;
+  calendar: SeriesChart;
+  late_pos: TableData;
+  call: TableData;
+  overdue: TableData;
+  due_soon: TableData;
+  exceptions: TableData;
+}
+
+export interface VendorCard {
+  vendor: string;
+  city: string;
+  value: number;
+  share: number;
+  arrived_pct: number;
+  pos: number;
+  open_pos: number;
+  late_pos: number;
+  late_val: number;
+  worst: number;
+  verdict: "ok" | "some" | "late";
+}
+
+export interface PoTrackerMgmt {
+  summary: { ordered: number; arrived: number; late: number; coming: number; pos: number; vendors: number; late_pos: number; ordered_pcs: number; arrived_pcs: number; late_pcs?: number; coming_pcs?: number } | null;
+  report: VendorCard[];
+  arrivals: SeriesChart;
+  mix: Record<string, MixRow[]>;
+  mix_pcs?: Record<string, MixRow[]>;
+  kpis: Kpi[];
+  highlights: Highlight[];
+  trend: SeriesChart;
+  season: SeriesChart;
+  heat: { rows: string[]; columns: string[]; values: number[][] };
+  breakdowns: Breakdown[];
+  cities: Slice[];
+  vendors: SeriesChart;
+  top: TableData;
+}
+
+export interface PoTrackerData extends Envelope {
+  title: string;
+  notices: Notice[];
+  loaded: { lines: number; pos: number; shown: number; first: string | null; last: string | null; sample: boolean } | null;
+  options: Record<string, string[]>;
+  ops: PoTrackerOps;
+  mgmt: PoTrackerMgmt;
+}
+
+export interface MixRow { name: string; value: number; pcs?: number; share: number; rest?: MixRow[] }
+
+export interface BillLine {
+  design: string;
+  item: string;
+  qty: number;
+  rate: number;
+  amount: number;
+  po: string;
+  status: "link" | "nopo";
+}
+export interface BillCard {
+  no: string;
+  vbill: string;
+  date: string;
+  days: number;
+  pcs: number;
+  value: number;
+  po: string;
+  lines: BillLine[];
+}
+export interface BillVendor {
+  vendor: string;
+  full: string;
+  city: string;
+  bills: BillCard[];
+  pcs: number;
+  value: number;
+  days: number;
+}
+export interface BillTile {
+  lines: number;
+  bills: number;
+  pcs: number;
+  value: number;
+  vendors: number;
+}
+export interface BillSplit {
+  po_val: number;
+  link_val: number;
+  no_val: number;
+  total_val: number;
+  po_pcs: number;
+  link_pcs: number;
+  no_pcs: number;
+  total_pcs: number;
+  pct_val: number;
+  pct_pcs: number;
+}
+export interface BillsData extends Envelope {
+  title: string;
+  notices: Notice[];
+  loaded: { lines: number; first: string | null } | null;
+  ops: { tiles: Record<"link" | "nopo" | "own", BillTile>; vendors: Record<"link" | "nopo" | "own", BillVendor[]> };
+  mgmt?: unknown;
+}
+
+export interface PurchasePart {
+  value: number;
+  pcs: number;
+}
+export interface PurchaseSplit {
+  with: PurchasePart;
+  link: PurchasePart;
+  no: PurchasePart;
+  total: PurchasePart;
+}
+export interface PurchaseData extends Envelope {
+  title: string;
+  mode: "total" | "with" | "without";
+  notices: Notice[];
+  loaded: { lines: number; shown: number; bills: number; first: string | null; last: string | null } | null;
+  options: Options;
+  summary: PurchaseSplit;
+  mode_summary?: PurchaseSplit;
+  report: { vendor: string; city: string; value: number; pcs: number; share: number; bills: number; po_pct: number; gap_val: number; gap_pcs: number }[];
+  months: ({ month: string } & PurchaseSplit)[];
+  mix: Record<string, MixRow[]>;
+  mix_pcs?: Record<string, MixRow[]>;
+  missing?: Record<string, MissingGroup>;
+}
+export interface MissingBill { bill: string; et: string; po: string; kind: "with" | "link" | "no"; date: string }
+export interface MissingRow { design: string; item: string; vendor: string; qty: number; amount: number; n_bills: number; bills: MissingBill[] }
+export interface MissingGroup { designs: number; value: number; pcs: number; rows: MissingRow[] }

@@ -60,3 +60,12 @@ def test_missing_heading_row_is_reported_not_crashed():
     assert out["lines"].empty and "no heading row" in out["issues"][0]["text"]
 
 
+
+
+def test_chart_data_for_trend_and_clients():
+    d = parse(row("10/11/2026", "FW-1/2627", "01/11/2026", "ALPHA W.S.", "B1", 3, 3, "", "FWSR-1/2627"),
+              row("19/11/2026", "FW-4/2627", "01/11/2026", "DELTA W.S.", "B5", 2, "", 2, "FWSR-4/2627", "TOP CHHIKA HAI"))
+    out = rt.returns_dashboard(d, today=TODAY)
+    assert out["trend"]["series"][0]["name"] == "QC pass" and sum(out["trend"]["series"][0]["values"]) == 3
+    assert sum(out["trend"]["series"][1]["values"]) == 2
+    assert set(out["top_clients"]["categories"]) == {"ALPHA W.S.", "DELTA W.S."}

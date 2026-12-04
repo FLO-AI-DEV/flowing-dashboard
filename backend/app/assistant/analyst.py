@@ -65,7 +65,7 @@ Answer ONLY from FACTS, tool results (read live from the company's Google Sheets
 - If the data doesn't contain what is asked, say so in one line and name the page that would show it.
 - Meaning of a word: use GLOSSARY.
 - Pages: Today (orders today / this month / open / late, who must act), Orders (every open order and the step it waits
-  for: Mona's reply, PO, billing), Enquiries (customer care), PO follow-up and Payments (pending payments, CRM
+  for: Mona's reply, PO, billing), Enquiries (customer care), SO follow-up and Payments (pending payments, CRM
   follow-ups, escalation), Sales returns (GR, QC pass / fail), Team (sales people, step owners), Clients."""
 
 TOOLS = [{"functionDeclarations": [

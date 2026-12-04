@@ -65,7 +65,7 @@ TERMS: list[Term] = [
          "order. She has 1 day.", "Orders, Team"),
     Term("PO (on an order)", ("po",),
          "The PO step of an order, done by the PO team within 3 days, before the order can be billed. On the PO "
-         "follow-up page a PO is the payment request sent to the client for a sale order.", "Orders, PO follow-up"),
+         "follow-up page a PO is the payment request sent to the client for a sale order.", "Orders, SO follow-up"),
     Term("Billing", ("billing", "bill", "billed", "bill done"),
          "Last step: the billing team bills the order (Bill DONE in the sheet), within 3 days.", "Orders, Team"),
     Term("On hold", ("on hold", "hold", "hold reason"),
@@ -76,13 +76,13 @@ TERMS: list[Term] = [
          "person for orders on hold.", "Orders, Team"),
     Term("Days open", ("days open",), "Days since the order date.", "Orders", True),
     Term("Sales person", ("sales person", "salesperson", "salesman"),
-         "The person who took the order (SALES PERSON column).", "Orders, Team, Clients, PO follow-up"),
+         "The person who took the order (SALES PERSON column).", "Orders, Team, Clients, SO follow-up"),
     Term("Quiet client", ("quiet", "quiet 30+ days", "quiet clients"),
          "A client who has not ordered for 30 days or more.", "Clients", True),
-    # ------------------------------------------------------------------ payments / PO follow-up
+    # ------------------------------------------------------------------ payments / SO follow-up
     Term("CRM", ("crm", "crm member", "caller", "callers"),
          "The calling team (Kiran, Suryansh, Lokesh) who follow up payments with clients. Each pending sale order is "
-         "assigned to one CRM member.", "Payments, PO follow-up"),
+         "assigned to one CRM member.", "Payments, SO follow-up"),
     Term("SO (sale order)", ("so", "sale order", "fwso"),
          "A sale order number like FWSO-08543/2627. One row of the payment follow-up sheet.", "Payments"),
     Term("Pending payment", ("pending payment", "pending payments", "pending"),
@@ -94,11 +94,11 @@ TERMS: list[Term] = [
          "Payment received (PAYMENT STATUS = RECIEVED).", "Payments", True),
     Term("Escalation (L1 / L2 / L3)", ("escalation", "l1", "l2", "l3", "escalated"),
          "How long a PO has waited: L1 5-7 days (caller reminds the client), L2 8-10 days (sales person and Kavita "
-         "told), L3 11+ days (cancel or collect, decision with Kavita).", "PO follow-up"),
+         "told), L3 11+ days (cancel or collect, decision with Kavita).", "SO follow-up"),
     Term("Past the limit", ("past limit", "past the limit", "limit"),
-         "A PO that has waited more than 10 days; it is at risk of cancellation.", "PO follow-up", True),
+         "A PO that has waited more than 10 days; it is at risk of cancellation.", "SO follow-up", True),
     Term("PO not sent", ("not sent", "po not sent", "po send"),
-         "A sale order whose PO was not sent to the client yet (PO SEND column).", "PO follow-up", True),
+         "A sale order whose PO was not sent to the client yet (PO SEND column).", "SO follow-up", True),
     # ------------------------------------------------------------------ enquiries
     Term("Enquiry", ("enquiry", "enquiries", "inquiry", "query"),
          "A customer-care case from the ENQUIRY SHEET (calls, parcel / transport, billing issues). It is solved only "

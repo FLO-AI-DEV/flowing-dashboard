@@ -16,10 +16,13 @@ interface Props {
   names?: boolean;          // categories are entity names (title-cased)
   colors?: Record<string, string>;
   reference?: { value: number; label: string };   // 1px dashed line, label at its end
+  onPick?: (category: string) => void;            // click a column to filter by it
+  picked?: string[];                              // categories currently filtered on, shown solid, the rest faded
+  showValues?: boolean;                           // print the total above each column
 }
 
 /** Vertical columns, grouped or stacked. Square bases, 2px top radius, 1px seams between stacked segments. */
-export function Bars({ data, height = 260, stacked = false, money = false, unit = "", label, months = false, names = false, colors, reference }: Props) {
+export function Bars({ data, height = 260, stacked = false, money = false, unit = "", label, months = false, names = false, colors, reference, onPick, picked, showValues = true }: Props) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
   const [tip, setTip] = useState<TipState | null>(null);
@@ -27,7 +30,9 @@ export function Bars({ data, height = 260, stacked = false, money = false, unit 
   const cats = data.categories;
   const color = (n: string, i: number) => colors?.[n] ?? colorFor(n, i);
 
-  const m = { t: 10, r: 4, b: 26, l: 44 };
+  const m = { t: showValues ? 22 : 10, r: 4, b: 26, l: 44 };
+  const chosen = new Set(picked ?? []);
+  const dim = (c: string) => (chosen.size && !chosen.has(c) ? 0.3 : 1);
   const iw = Math.max(0, width - m.l - m.r);
   const ih = height - m.t - m.b;
 
@@ -79,6 +84,13 @@ export function Bars({ data, height = 260, stacked = false, money = false, unit 
                 return (
                   <g
                     key={c}
+                    opacity={dim(c)}
+                    style={onPick ? { cursor: "pointer" } : undefined}
+                    role={onPick ? "button" : undefined}
+                    tabIndex={onPick ? 0 : undefined}
+                    aria-label={onPick ? `Filter by ${catLabel(c)}` : undefined}
+                    onClick={onPick ? () => onPick(c) : undefined}
+                    onKeyDown={onPick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(c); } } : undefined}
                     onMouseMove={(e) => {
                       const r = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect();
                       setTip({
@@ -103,6 +115,14 @@ export function Bars({ data, height = 260, stacked = false, money = false, unit 
                       const h = ih - y(v);
                       return h > 0 ? <rect key={s.name} className="bar" x={x0 + k * (barW + 2)} y={y(v)} width={barW} height={h} fill={color(s.name, k)} rx={2} /> : null;
                     })}
+                    {showValues && (() => {
+                      const tot = stacked ? series.reduce((a, sr) => a + Math.max(0, sr.values[i] ?? 0), 0) : Math.max(0, ...series.map((sr) => sr.values[i] ?? 0));
+                      return tot > 0 ? (
+                        <text className="tick" x={i * band + band / 2} y={y(tot) - 6} textAnchor="middle" style={{ fill: "var(--ink)", fontWeight: 560 }}>
+                          {money ? tickText(tot, true) : fmtInt(tot)}
+                        </text>
+                      ) : null;
+                    })()}
                     {i % step === 0 && (
                       <text className="xtick" x={i * band + band / 2} y={ih + 18} textAnchor="middle">
                         {catLabel(c).length > 12 ? `${catLabel(c).slice(0, 11)}…` : catLabel(c)}
@@ -124,6 +144,21 @@ export function Bars({ data, height = 260, stacked = false, money = false, unit 
           </svg>
         )}
       </ChartFrame>
+      {series.length > 1 && (
+        <div className="chart-key">
+          {series.map((sr, k) => (
+            <span key={sr.name}>
+              <i style={{ background: color(sr.name, k) }} aria-hidden="true" />
+              {sr.name}
+            </span>
+          ))}
+        </div>
+      )}
+      {onPick && (
+        <p className="chart-hint">
+          {chosen.size ? `Showing ${[...chosen].join(", ")} — click again to clear.` : "Click a column to narrow what is below."}
+        </p>
+      )}
       <Tooltip tip={tip} />
     </div>
   );

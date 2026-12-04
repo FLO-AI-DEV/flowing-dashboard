@@ -2,7 +2,7 @@ import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useDashboard, useStatus } from "../api/hooks";
-import type { Action, EnquiriesData, HomeData, PoOverview } from "../api/types";
+import type { Action, BillsData, EnquiriesData, HomeData, PoOverview, PoTrackerData, PurchaseData } from "../api/types";
 import { fmtKpi } from "../lib/format";
 import { DataFlow, type FlowOut } from "../components/DataFlow";
 import { Notices, Panel } from "../components/ui";
@@ -36,6 +36,9 @@ function SheetCard({ title, dept, to, tone, line, stats, scroll }: { title: stri
     </Link>
   );
 }
+
+const cr = (v: number) => (v >= 1e7 ? `₹${(v / 1e7).toFixed(2)} Cr` : v >= 1e5 ? `₹${(v / 1e5).toFixed(1)} lakh` : `₹${Math.round(v / 1e3)}k`);
+const num = (v: number) => Math.round(v).toLocaleString("en-IN");
 
 const kv = (k: { value: number | string | null; format: never } | undefined) => {
   if (!k) return "—";
@@ -77,6 +80,9 @@ export default function Home() {
   const q = useDashboard<HomeData>("/home", {});
   const pay = useDashboard<PoOverview>("/po", {});
   const enq = useDashboard<EnquiriesData>("/enquiries", {});
+  const pot = useDashboard<PoTrackerData>("/po-tracker", {});
+  const bills = useDashboard<BillsData>("/bills-no-po", {});
+  const buy = useDashboard<PurchaseData>("/purchase", {});
   const status = useStatus();
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -114,7 +120,7 @@ export default function Home() {
                 {pay.data && (
                   <SheetCard
                     dept="CRM"
-                    title="PO follow-up"
+                    title="SO follow-up"
                     to="/payments"
                     tone={late7 > 0 ? "bad" : Number(pk("soon")?.value ?? 0) > 0 ? "warn" : "good"}
                     line={late7 > 0 ? `${late7} POs overdue for payment` : "No PO is overdue"}
@@ -142,6 +148,59 @@ export default function Home() {
                     ]}
                   />
                 )}
+                {pot.data && pot.data.loaded && (() => {
+                  const k = (id: string) => pot.data!.ops.kpis.find((x) => x.id === id);
+                  const lateN = Number(k("overdue")?.value ?? 0);
+                  const check = pot.data!.ops.exceptions_by_vendor.reduce((a, v) => a + v.count, 0);
+                  return (
+                    <SheetCard
+                      dept="Merch"
+                      title="PO tracker"
+                      to="/po-tracker"
+                      tone={lateN > 0 ? "bad" : check > 0 || Number(k("soon")?.value ?? 0) > 0 ? "warn" : "good"}
+                      line={lateN > 0 ? `${lateN} POs are late` : "No PO is late"}
+                      stats={[
+                        { label: "Late POs", value: kv(k("overdue") as never), hint: k("overdue")?.hint },
+                        { label: "Due in 7 days", value: kv(k("soon") as never), hint: k("soon")?.hint },
+                        { label: "Needs checking", value: check === 0 ? "none" : `${num(check)} lines` },
+                      ]}
+                    />
+                  );
+                })()}
+                {bills.data && bills.data.loaded && (() => {
+                  const t = bills.data!.ops.tiles;
+                  const tone = t.nopo.bills > 0 ? "bad" : t.link.bills > 0 ? "warn" : "good";
+                  return (
+                    <SheetCard
+                      dept="Merch"
+                      title="Bills without PO"
+                      to="/bills-no-po"
+                      tone={tone}
+                      line={t.link.bills + t.nopo.bills === 0 ? "Every bill is on a PO" : `${num(t.link.bills)} to link, ${num(t.nopo.bills)} with no PO`}
+                      stats={[
+                        { label: "PO exists, link it", value: `${num(t.link.bills)} bills`, hint: cr(t.link.value) },
+                        { label: "No PO found", value: `${num(t.nopo.bills)} bills`, hint: cr(t.nopo.value) },
+                      ]}
+                    />
+                  );
+                })()}
+                {buy.data && buy.data.loaded && (() => {
+                  const s = buy.data!.summary;
+                  const pct = s.total.value ? Math.round((s.with.value / s.total.value) * 100) : 0;
+                  return (
+                    <SheetCard
+                      dept="Merch"
+                      title="Purchase tracker"
+                      to="/purchase"
+                      tone={pct >= 80 ? "good" : pct >= 40 ? "warn" : "bad"}
+                      line={`${pct}% of what we bought is on a PO`}
+                      stats={[
+                        { label: "Bought", value: cr(s.total.value), hint: `${num(s.total.pcs)} pcs` },
+                        { label: "Without PO", value: cr(s.link.value + s.no.value), hint: `${num(s.link.pcs + s.no.pcs)} pcs` },
+                      ]}
+                    />
+                  );
+                })()}
               </div>
               <div className="home-flow">
                 <DataFlow

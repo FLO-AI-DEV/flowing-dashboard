@@ -413,7 +413,7 @@ def alerts(data, today=None) -> list[dict]:
     return msgs
 
 
-# ====================================================================================== PO follow-up views
+# ====================================================================================== SO follow-up views
 ROLES = {"crm": ("owner", "CRM member"), "sp": ("sales_person", "Sales person")}
 
 
@@ -540,7 +540,7 @@ def po_overview(data, today=None, period: str = "", bucket: str = "") -> dict:
     today = pd.Timestamp(today) if today is not None else today_ist()
     d = data["orders"]
     win = data.get("window", {})
-    base = {"title": "PO follow-up", "notices": data.get("issues", []), "window": win, "rules": {
+    base = {"title": "SO follow-up", "notices": data.get("issues", []), "window": win, "rules": {
         "due_days": DUE_DAYS, "limit_days": LIMIT_DAYS}, "period": period if period in PERIODS else "",
         "bucket": bucket if bucket in FILTER_KEYS else "", "periods": periods_summary(d)}
     d = scope_period(d, period)
