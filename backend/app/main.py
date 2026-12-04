@@ -165,6 +165,26 @@ def _envelope(body: dict, *datasets: Dataset) -> dict:
             **body}
 
 
+_built: "dict[tuple, dict]" = {}
+_built_lock = threading.Lock()
+
+
+def _memo(name: str, datasets: tuple, params, build) -> dict:
+    """A page built from the same data version (and filters) as before is served as it was built: the Merchandise
+    pages take seconds of pandas work per build on Vercel, and their sheets change far less often than they are opened."""
+    key = (name, tuple(d.version for d in datasets), json.dumps(params, sort_keys=True, default=str))
+    with _built_lock:
+        hit = _built.get(key)
+    if hit is not None:
+        return hit
+    body = build()
+    with _built_lock:
+        if len(_built) > 400:
+            _built.clear()
+        _built[key] = body
+    return body
+
+
 def _clean(values: list[str] | None) -> list[str]:
     return [v for v in (values or []) if v not in ("", "All")]
 
@@ -266,8 +286,8 @@ def vendor_orders():
     both = store.datasets(["vendors", "po_tracker"])      # both sheets at once
     ds = both["vendors"]
     d = _need(ds)
-    po = both["po_tracker"].data           # the PO tracker is optional here: without it the handover is just empty
-    return _envelope(vends.vendors_dashboard(d, po), ds)
+    pds = both["po_tracker"]               # the PO tracker is optional here: without it the handover is just empty
+    return _envelope(_memo("vendors", (ds, pds), None, lambda: vends.vendors_dashboard(d, pds.data)), ds)
 
 
 @app.get("/api/po-tracker", dependencies=[Depends(require_auth)])
@@ -280,7 +300,7 @@ def po_tracker(vendor: Multi = [], city: Multi = [], omonth: Multi = [], dmonth:
     f = {"vendor": _clean(vendor), "city": _clean(city), "omonth": _clean(omonth), "dmonth": _clean(dmonth),
          "dept": _clean(dept), "fabric": _clean(fabric), "pattern": _clean(pattern),
          "age": _clean(age), "week": _clean(week)}
-    return _envelope(potr.po_tracker_dashboard(d, f), ds)
+    return _envelope(_memo("po_tracker", (ds,), f, lambda: potr.po_tracker_dashboard(d, f)), ds)
 
 
 @app.get("/api/bills-no-po", dependencies=[Depends(require_auth)])
@@ -288,7 +308,7 @@ def bills_no_po():
     """Merchandise: purchase bills that are not linked to a PO (so the team can link them), and how much of the purchase a PO covers."""
     ds = get_store().bills_dataset()
     d = _need(ds)
-    return _envelope(bnp.bills_dashboard(d["bills"], pd.DataFrame()), ds)
+    return _envelope(_memo("bills_no_po", (ds,), None, lambda: bnp.bills_dashboard(d["bills"], pd.DataFrame())), ds)
 
 
 @app.get("/api/purchase", dependencies=[Depends(require_auth)])
@@ -297,7 +317,7 @@ def purchase(vendor: Multi = [], city: Multi = [], month: Multi = [], dept: Mult
     ds = get_store().purchase_dataset()
     d = _need(ds)
     f = {"vendor": _clean(vendor), "city": _clean(city), "month": _clean(month), "dept": _clean(dept), "fabric": _clean(fabric), "pattern": _clean(pattern)}
-    return _envelope(purch.purchase_dashboard(d, f, mode), ds)
+    return _envelope(_memo("purchase", (ds,), [f, mode], lambda: purch.purchase_dashboard(d, f, mode)), ds)
 
 
 @app.get("/api/returns", dependencies=[Depends(require_auth)])
@@ -307,9 +327,11 @@ def sales_returns(window: str = DEFAULT_RET_WINDOW, box: str = "", client: str =
         window = DEFAULT_RET_WINDOW
     ds = get_store().returns_dataset(window)
     d = _need(ds)
-    body = rets.returns_dashboard(d, box=box, client=client)
-    body["windows"] = [{"key": k, "label": v[0]} for k, v in RET_WINDOWS.items()]
-    return _envelope(body, ds)
+    def build():
+        body = rets.returns_dashboard(d, box=box, client=client)
+        body["windows"] = [{"key": k, "label": v[0]} for k, v in RET_WINDOWS.items()]
+        return body
+    return _envelope(_memo("returns", (ds,), [window, box, client], build), ds)
 
 
 @app.get("/api/payments", dependencies=[Depends(require_auth)])
@@ -326,7 +348,7 @@ def orders(month: Multi = [], channel: Multi = [], sales_person: Multi = [], sta
     d, ds = _orders()
     f = {"month": _clean(month), "channel": _clean(channel), "sales_person": _clean(sales_person),
          "stage": _clean(stage), "late_only": late_only, "days": max(0, days), "range": range, "order": order}
-    return _envelope(ords.orders_dashboard(d, f), ds)
+    return _envelope(_memo("orders", (ds,), f, lambda: ords.orders_dashboard(d, f)), ds)
 
 
 @app.get("/api/cause/{key}", dependencies=[Depends(require_auth)])
@@ -462,13 +484,15 @@ def nudge_send(body: NudgeBody):
 @app.get("/api/team", dependencies=[Depends(require_auth)])
 def team(month: Multi = [], channel: Multi = []):
     d, ds = _orders()
-    return _envelope(ords.team_dashboard(d, {"month": _clean(month), "channel": _clean(channel)}), ds)
+    f = {"month": _clean(month), "channel": _clean(channel)}
+    return _envelope(_memo("team", (ds,), f, lambda: ords.team_dashboard(d, f)), ds)
 
 
 @app.get("/api/clients", dependencies=[Depends(require_auth)])
 def clients(channel: Multi = [], sales_person: Multi = []):
     d, ds = _orders()
-    return _envelope(ords.clients_dashboard(d, {"channel": _clean(channel), "sales_person": _clean(sales_person)}), ds)
+    f = {"channel": _clean(channel), "sales_person": _clean(sales_person)}
+    return _envelope(_memo("clients", (ds,), f, lambda: ords.clients_dashboard(d, f)), ds)
 
 
 @app.get("/api/alerts", dependencies=[Depends(require_auth)])
@@ -727,8 +751,17 @@ def _warm_up():
     """Reads every sheet and builds the lookup tables once at start, so the first question is fast."""
     try:
         get_datatools().tables()
-        get_assistant().answer("open orders", None)
     except Exception:  # noqa: BLE001 - warming up is best effort
+        pass
+    # The slowest pages, built once now with no filters (what a page shows when it opens)
+    for build in (purchase, vendor_orders, po_tracker, bills_no_po, sales_returns, team, orders):
+        try:
+            build()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        get_assistant().answer("open orders", None)
+    except Exception:  # noqa: BLE001
         pass
 
 
