@@ -17,6 +17,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from datetime import datetime
 from functools import lru_cache
 from typing import Annotated
 
@@ -24,7 +25,7 @@ import pandas as pd
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .config import SHEET_REGISTRY, get_settings
@@ -45,6 +46,9 @@ from .dashboards import vendors as vends
 from .dashboards import po_tracker as potr
 from .dashboards import bills_no_po as bnp
 from .dashboards import purchase as purch
+from .dashboards import inventory as inv
+from .dashboards import inventory_pdf as inv_pdf
+from .inventory_feed import InventoryFeed
 from . import nudges
 from .store import DEFAULT_PO_WINDOW, DEFAULT_RET_WINDOW, PO_WINDOWS, RET_WINDOWS, Dataset, DataStore, meta
 
@@ -82,7 +86,7 @@ if _origins:
 @app.middleware("http")
 async def no_store(request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith("/api/"):
+    if request.url.path.startswith("/api/") and not request.url.path.startswith("/api/inventory/photo/"):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
     return response
@@ -319,6 +323,131 @@ def purchase(vendor: Multi = [], city: Multi = [], month: Multi = [], dept: Mult
     d = _need(ds)
     f = {"vendor": _clean(vendor), "city": _clean(city), "month": _clean(month), "dept": _clean(dept), "fabric": _clean(fabric), "pattern": _clean(pattern)}
     return _envelope(_memo("purchase", (ds,), [f, mode], lambda: purch.purchase_dashboard(d, f, mode)), ds)
+
+
+# ------------------------------------------------------------------------------------------------ inventory (Easy Trade)
+@lru_cache(maxsize=1)
+def get_feed() -> InventoryFeed:
+    store = get_store()
+    return InventoryFeed(shared=getattr(store.raw, "shared", None))
+
+
+def _photo_url(design_id: int) -> str:
+    """<img> cannot send the sign-in token, so each photo address carries its own signature (it opens that photo only)."""
+    # v=2: new address, so blanks browsers kept from before photos worked are not reused
+    return f"/api/inventory/photo/{design_id}?s={_sign(f'photo:{design_id}')[:22]}&v=2"
+
+
+def datetime_from_ts(ts: float | None) -> datetime | None:
+    return datetime.fromtimestamp(ts, tz=now_ist().tzinfo) if ts else None
+
+
+_inv_parsed: dict = {}
+_inv_lock = threading.Lock()
+
+
+def _inventory_data() -> tuple[dict, Dataset]:
+    """The parsed snapshot (designs with every derived field) for the current Easy Trade read, plus its Dataset for the
+    page envelope. Fabric names come from the purchase sheet when it is already in memory."""
+    snap = get_feed().get()
+    if snap.raw is None:
+        raise HTTPException(status_code=503, detail=snap.error or "Easy Trade could not be read.")
+    lines = (get_store().peek("purchase") or {}).get("lines")
+    fabrics = inv.fabric_lookup(lines) if lines is not None else {}
+    key = (snap.version, len(fabrics), str(now_ist().date()))
+    with _inv_lock:
+        hit = _inv_parsed.get("data")
+    if hit is None or hit[0] != key:
+        data = inv.parse_snapshot(snap.raw, fabrics)
+        with _inv_lock:
+            _inv_parsed["data"] = hit = (key, data)
+    version = hashlib.sha1(json.dumps(key, default=str).encode()).hexdigest()[:12]
+    ds = Dataset("inventory", hit[1], snap.fetched_at, version, error=snap.error, stale=snap.stale)
+    return hit[1], ds
+
+
+def _inv_filters(vendor, outfit, fabric, dept, band) -> dict:
+    return {"vendor": _clean(vendor), "outfit": _clean(outfit), "fabric": _clean(fabric), "dept": _clean(dept), "band": _clean(band)}
+
+
+@app.get("/api/inventory", dependencies=[Depends(require_auth)])
+def inventory(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [],
+              idle: str = "", since: str = "", until: str = ""):
+    """Merchandise inventory report from Easy Trade: live stock (operations) and what to repeat / what is stuck
+    (management). idle = days without a sale for the stuck list; since / until = last arrival between these dates."""
+    data, ds = _inventory_data()
+    f = _inv_filters(vendor, outfit, fabric, dept, band)
+    so = inv.stuck_options(idle, since, until)
+    params = [f, {k: so[k] for k in ("idle", "from", "to")}]
+    body = _memo("inventory", (ds,), params, lambda: inv.inventory_dashboard(data, f, so, _photo_url))
+    return _envelope(body, ds)
+
+
+@app.get("/api/inventory/report.pdf", dependencies=[Depends(require_auth)])
+def inventory_report(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [],
+                     idle: str = "", since: str = "", until: str = ""):
+    """The inventory report as a PDF for the chosen filters (what to buy, what to skip)."""
+    data, ds = _inventory_data()
+    f = _inv_filters(vendor, outfit, fabric, dept, band)
+    so = inv.stuck_options(idle, since, until)
+    feed = get_feed()
+    feed.photos.prefetch(inv_pdf.report_photo_ids(data, f, so), limit_seconds=30)
+
+    def photo(i: int):
+        found, p = feed.photos.cached(i)
+        return p[0] if found and p else None
+
+    d = inv.apply_filters(data["designs"], f)
+    sups = sorted({int(x) for x in d["sup"].unique()}) if f["vendor"] else []
+    shops = feed.top_shops(sups) if (sups or not f["vendor"]) and len(d) else None
+    read_at = datetime_from_ts(ds.fetched_at)
+    pdf = inv_pdf.build_pdf(data, f, so, photo, shops, read_at)
+    name = re.sub(r"[^A-Za-z0-9]+", "_", inv_pdf.scope_name(f)).strip("_")[:60] or "All_vendors"
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="Inventory_{name}_{now_ist():%d-%b-%Y}.pdf"'})
+
+
+_NO_PHOTO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 150">'
+             '<path d="M44 58h32l6 8h10v40H28V66h10z" fill="none" stroke="#a3abbb" stroke-width="3"/>'
+             '<circle cx="60" cy="86" r="11" fill="none" stroke="#a3abbb" stroke-width="3"/>'
+             '<text x="60" y="128" font-family="sans-serif" font-size="11" fill="#7b8395" text-anchor="middle">No photo</text></svg>')
+
+
+@app.get("/api/inventory/photo/{design_id}")
+def inventory_photo(design_id: int, s: str = ""):
+    """One design's photo from Easy Trade (signed address; kept by the browser for a week)."""
+    if not hmac.compare_digest(s, _sign(f"photo:{design_id}")[:22]):
+        raise HTTPException(status_code=403, detail="Not allowed.")
+    store = get_feed().photos
+    photo = store.get(design_id)
+    if photo is None:
+        # Keep the blank only when Easy Trade said "no photo". If Easy Trade was not set up, failed or was slow,
+        # the browser must ask again next time instead of showing a blank for an hour.
+        confirmed = store.cached(design_id)[0]
+        cache = "private, max-age=3600" if confirmed else "no-store"
+        return Response(_NO_PHOTO, media_type="image/svg+xml", headers={"Cache-Control": cache})
+    return Response(photo[0], media_type=photo[1], headers={"Cache-Control": "private, max-age=604800, immutable",
+                                                            "X-Content-Type-Options": "nosniff"})
+
+
+def _inventory_default():
+    """Warm-up: the page as it opens (no filters), so the first visitor does not wait."""
+    inventory()
+
+
+def _inventory_photos_warm(limit_seconds: float = 40.0):
+    """Warm-up: photos of the designs the opening page shows (fetched once, then kept in Redis for 60 days)."""
+    try:
+        data, ds = _inventory_data()
+        so = inv.stuck_options(None, None, None)
+        body = _memo("inventory", (ds,), [_inv_filters([], [], [], [], []), {k: so[k] for k in ("idle", "from", "to")}],
+                     lambda: inv.inventory_dashboard(data, {}, so, _photo_url))
+        ids = [c["id"] for c in body["ops"].get("biggest", [])[:12] + body["ops"].get("arrivals", [])[:12]
+               + body["mgmt"].get("repeat", [])[:24] + body["mgmt"].get("stuck", [])[:24]]
+        ids += [fam["lead"]["id"] for fam in body["mgmt"].get("families", [])]
+        get_feed().photos.prefetch(ids, limit_seconds=limit_seconds)
+    except Exception:  # noqa: BLE001 - best effort
+        pass
 
 
 @app.get("/api/returns", dependencies=[Depends(require_auth)])
@@ -806,7 +935,7 @@ def _build_defaults():
         except Exception:  # noqa: BLE001 - warming up is best effort
             pass
     builds = (home, purchase, vendor_orders, po_tracker, bills_no_po, sales_returns, enquiries, po_overview,
-              lambda: get_datatools().tables())
+              lambda: get_datatools().tables(), _inventory_default)
     with ThreadPoolExecutor(max_workers=len(builds)) as ex:
         list(ex.map(run, builds))
     for build in (team, orders, clients):      # same orders data as home: quick once home has read it
@@ -828,9 +957,14 @@ def warm():
         _last_warm[0] = time.time()
     started = time.monotonic()
     store = get_store()
+    try:
+        get_feed().get(wait=True)      # Easy Trade stock: re-read here when due (never more often than INVENTORY_REFRESH_MIN)
+    except Exception:  # noqa: BLE001
+        pass
     _build_defaults()                  # starts background re-reads of whatever is getting old
     store.raw.wait_idle(120)           # let them finish, so the next visitor (and the shared copy) gets fresh data
     _build_defaults()                  # pages for the fresh data
+    _inventory_photos_warm()
     if store.raw.shared is not None:
         store.raw.shared.flush(30)
     return {"ok": True, "seconds": round(time.monotonic() - started, 1), "shared_cache": store.raw.shared is not None}

@@ -16,10 +16,12 @@ interface Props {
   colors?: Record<string, string>;
   onPick?: (category: string) => void;
   picked?: string[];
+  hint?: string;            // the line under a clickable chart (defaults to the vendor wording)
+  rowLabel?: (s: string) => string;   // how a row's name is written (defaults to title case)
 }
 
 /** Horizontal stacked bars, one row per entity: who ranks, and how each splits. */
-export function HBars({ data, money = false, unit = "", label, descending = true, max = 14, sortBy, colors, onPick, picked }: Props) {
+export function HBars({ data, money = false, unit = "", label, descending = true, max = 14, sortBy, colors, onPick, picked, hint, rowLabel = titleCase }: Props) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
   const [tip, setTip] = useState<TipState | null>(null);
@@ -69,7 +71,7 @@ export function HBars({ data, money = false, unit = "", label, descending = true
             <g transform={`translate(0,${m.t})`}>
               {rows.map((r, j) => {
                 let acc = 0;
-                const name = titleCase(r.c);
+                const name = rowLabel(r.c);
                 return (
                   <g
                     key={r.c}
@@ -107,7 +109,7 @@ export function HBars({ data, money = false, unit = "", label, descending = true
           </svg>
         )}
       </div>
-      {onPick && <p className="chart-hint">Click a row to filter the page by that vendor.</p>}
+      {onPick && <p className="chart-hint">{hint ?? "Click a row to filter the page by that vendor."}</p>}
       <Tooltip tip={tip} />
     </div>
   );

@@ -79,3 +79,26 @@ def test_nudge_endpoints_on_demo_data(client):
     assert pv.status_code in (200, 400)          # demo orders may have none in this period: a clear message, never a crash
     bad = client.post("/api/nudge/preview", json={"cause": "reply", "scope": "nonsense"})
     assert bad.status_code == 400
+
+
+def test_inventory_photo_blank_is_kept_only_when_easy_trade_said_no_photo(client, monkeypatch):
+    from types import SimpleNamespace
+    from app import main
+
+    class Photos:
+        def __init__(self, known):
+            self.known = known
+
+        def get(self, i):
+            return None
+
+        def cached(self, i):
+            return self.known, None
+
+    url = main._photo_url(7)
+    assert client.get("/api/inventory/photo/7?s=wrong").status_code == 403
+    for known, cache in ((False, "no-store"), (True, "private, max-age=3600")):
+        monkeypatch.setattr(main, "get_feed", lambda k=known: SimpleNamespace(photos=Photos(k)))
+        r = client.get(url)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg")
+        assert r.headers["cache-control"] == cache

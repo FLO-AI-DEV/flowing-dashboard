@@ -119,3 +119,44 @@ export async function api<T>(path: string, params?: Params, init?: RequestInit):
   }
   return (await res.json()) as T;
 }
+
+/** Full address of a server path that starts with /api (images the API signs, such as design photos). */
+export function apiUrl(path: string): string {
+  return `${base}${path}`;
+}
+
+/** Downloads a file the API makes (e.g. a PDF report) with the sign-in token, and saves it under the name the
+ *  server gives. A plain link cannot send the token, so the file is fetched and handed to the browser as a blob. */
+export async function download(path: string, params: Params | undefined, fallbackName: string): Promise<void> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api${path}${toQuery(params)}`, { headers });
+  } catch {
+    throw new ApiError(0, "Can't reach the server. Check your connection and try again.");
+  }
+  if (!res.ok) {
+    let msg = `The server answered ${res.status}.`;
+    try {
+      const body = await res.json();
+      if (body?.detail && typeof body.detail === "string") msg = body.detail;
+    } catch {
+      /* not JSON */
+    }
+    if (res.status === 401) window.dispatchEvent(new Event("flo:signed-out"));
+    throw new ApiError(res.status, msg);
+  }
+  const blob = await res.blob();
+  const cd = res.headers.get("Content-Disposition") ?? "";
+  const m = /filename="?([^";]+)"?/i.exec(cd);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = m?.[1] ?? fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

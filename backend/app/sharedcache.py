@@ -66,7 +66,7 @@ class SharedCache:
             log.warning("shared cache read failed: %s", type(e).__name__)
             return None
 
-    def put(self, key, fetched_at: float, value, digest: str = ""):
+    def put(self, key, fetched_at: float, value, digest: str = "", keep: int | None = None):
         """Saves in the background. Skipped when this server wrote the same data a short while ago."""
         name = _name(key)
         try:
@@ -82,7 +82,7 @@ class SharedCache:
 
         def run():
             try:
-                self._cmd("SET", name, base64.b64encode(zlib.compress(body.encode(), 6)).decode(), "EX", KEEP_SECONDS)
+                self._cmd("SET", name, base64.b64encode(zlib.compress(body.encode(), 6)).decode(), "EX", int(keep or KEEP_SECONDS))
             except Exception as e:  # noqa: BLE001
                 log.warning("shared cache write failed: %s", type(e).__name__)
                 with self._lock:
@@ -90,6 +90,15 @@ class SharedCache:
         fut = self._pool.submit(run)
         with self._lock:
             self._pending = [f for f in self._pending if not f.done()] + [fut]
+
+    def claim(self, key, seconds: int) -> bool:
+        """True for the one server that gets the key first (SET NX): used so only one server reads Easy Trade at a
+        time. When Redis cannot be reached, every server may go ahead."""
+        try:
+            return self._cmd("SET", _name(("claim", key)), "1", "NX", "EX", int(seconds)) == "OK"
+        except Exception as e:  # noqa: BLE001
+            log.warning("shared cache claim failed: %s", type(e).__name__)
+            return True
 
     def flush(self, timeout: float = 30.0):
         """Waits for the writes still under way (the warm-up call does, so Vercel does not pause the server mid-write)."""

@@ -457,6 +457,13 @@ class DataStore:
                 self._parsed["bills_no_po"] = (version, data)
         return Dataset("bills_no_po", data, bills.fetched_at, version, error=bills.error, stale=bool(bills.error), tabs=[bnp.BILL_TAB])
 
+    def peek(self, key: str):
+        """Parsed data already in memory, or None. Never reads a sheet (the Inventory page uses it for fabric names
+        and must not wait on Google for them)."""
+        with self._parsed_lock:
+            hit = self._parsed.get(key)
+        return hit[1] if hit else None
+
     def purchase_dataset(self) -> Dataset:
         """Every purchase bill line since 1 Oct (tab written by the Easy Trade sync)."""
         sid = SHEET_REGISTRY["purchase"]["id"]
