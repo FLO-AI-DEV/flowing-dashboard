@@ -15,6 +15,7 @@ import queue
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Annotated
@@ -797,16 +798,19 @@ _QUICK_NOTE = ("\n\n_The detailed look-up took too long, so this is the quick an
 
 
 def _build_defaults():
-    """Reads every sheet, builds the assistant's tables, and builds the slowest pages as they open (no filters)."""
-    try:
-        get_datatools().tables()
-    except Exception:  # noqa: BLE001 - warming up is best effort
-        pass
-    for build in (home, purchase, vendor_orders, po_tracker, bills_no_po, sales_returns, team, orders, po_overview):
+    """Reads every sheet, builds the assistant's tables, and builds the slowest pages as they open (no filters).
+    All at once: each sheet's first read can take ~11 s at Google, so one after another took ~45 s, together ~13 s."""
+    def run(build):
         try:
             build()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - warming up is best effort
             pass
+    builds = (home, purchase, vendor_orders, po_tracker, bills_no_po, sales_returns, enquiries, po_overview,
+              lambda: get_datatools().tables())
+    with ThreadPoolExecutor(max_workers=len(builds)) as ex:
+        list(ex.map(run, builds))
+    for build in (team, orders, clients):      # same orders data as home: quick once home has read it
+        run(build)
 
 
 _last_warm = [0.0]
