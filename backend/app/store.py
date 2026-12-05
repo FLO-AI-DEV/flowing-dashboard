@@ -192,7 +192,10 @@ class DataStore:
         self._parsed: dict = {}
         self._parsed_lock = threading.Lock()
         self._last_refresh = 0.0
-        self._pool = ThreadPoolExecutor(max_workers=8)    # grid fetches (never wait on anything)
+        # Grid fetches (never wait on anything). A sheet Google has not opened for a while takes ~11 s to answer
+        # the first read, however small; with fewer workers than tabs (the order sheet alone has 9) the last
+        # tabs wait for a second ~11 s round. Reads are network-bound, so threads are cheap.
+        self._pool = ThreadPoolExecutor(max_workers=24)
         self._outer = ThreadPoolExecutor(max_workers=5)   # datasets (wait on grid fetches)
 
     # -- low level ---------------------------------------------------------------------------------------------
