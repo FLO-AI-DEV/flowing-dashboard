@@ -1,4 +1,4 @@
-import { Building2, ClipboardList, FileQuestion, House, ShoppingBag, MessageCircleQuestion, IndianRupee, LayoutDashboard, Truck, Undo2, Menu, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Sun, Users, X } from "lucide-react";
+import { Boxes, Building2, ClipboardList, FileQuestion, House, ShoppingBag, MessageCircleQuestion, IndianRupee, LayoutDashboard, Truck, Undo2, Menu, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Sun, Users, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useFetchingReporter, useRefreshAll } from "../../api/hooks";
@@ -23,6 +23,7 @@ export const NAV = [
     { to: "/po-tracker", label: "PO tracker", icon: ClipboardList },
     { to: "/bills-no-po", label: "Bills without PO", icon: FileQuestion },
     { to: "/purchase", label: "Purchase tracker", icon: ShoppingBag },
+    { to: "/inventory", label: "Inventory report", icon: Boxes },
   ] },
 ];
 

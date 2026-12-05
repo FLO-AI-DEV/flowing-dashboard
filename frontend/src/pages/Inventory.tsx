@@ -1,0 +1,522 @@
+import { Download, X } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { download, apiUrl } from "../api/client";
+import { useDashboard } from "../api/hooks";
+import { INVENTORY_KEYS, inventoryParams } from "../api/inventory";
+import type { Highlight, InvCard, InvFamily, InventoryData, InvMgmt, InvOps, Notice, SeriesChart } from "../api/types";
+import { DataNotes } from "../components/Briefing";
+import { Bars } from "../components/charts/Bars";
+import { HBars } from "../components/charts/HBars";
+import { Lines } from "../components/charts/Lines";
+import { BarList } from "../components/charts/Lists";
+import { DataTable } from "../components/DataTable";
+import { FilterBar, MultiSelect } from "../components/Filters";
+import { Empty, KpiStrip, Panel } from "../components/ui";
+import { useFilters } from "../lib/filters";
+import { clockIST, fmtInt, inr } from "../lib/format";
+import { PageState } from "./common";
+
+type View = "ops" | "mgmt";
+type Toggle = (key: string, value: string) => void;
+const KEY = "flowing-inv-view";
+const asIs = (s: string) => s;
+const has = (c?: SeriesChart) => !!c && c.categories.length > 0 && c.series.some((s) => s.values.some((v) => v));
+
+function remembered(): View {
+  try {
+    return localStorage.getItem(KEY) === "mgmt" ? "mgmt" : "ops";
+  } catch {
+    return "ops";
+  }
+}
+
+/* ------------------------------------------------------------------------------------------- shared pieces */
+function Briefing({ items }: { items: Highlight[] }) {
+  if (!items?.length) return null;
+  return (
+    <ul className="inv-brief" data-reveal>
+      {items.map((h, i) => (
+        <li key={i} className={h.tone ? `is-${h.tone}` : undefined}>
+          {h.text}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A design photo from Easy Trade. Loads only when scrolled into view; a click opens it large. */
+function Photo({ card, onOpen, size = "md" }: { card: { photo: string; code: string }; onOpen?: () => void; size?: "sm" | "md" }) {
+  const [broken, setBroken] = useState(false);
+  const img = broken ? (
+    <span className="inv-ph-none">No photo</span>
+  ) : (
+    <img src={apiUrl(card.photo)} alt={`Design ${card.code}`} loading="lazy" decoding="async" onError={() => setBroken(true)} />
+  );
+  return onOpen ? (
+    <button type="button" className={`inv-ph ${size}`} onClick={onOpen} aria-label={`Show design ${card.code} large`}>
+      {img}
+    </button>
+  ) : (
+    <span className={`inv-ph ${size}`}>{img}</span>
+  );
+}
+
+function Lightbox({ card, onClose }: { card: InvCard | null; onClose: () => void }) {
+  useEffect(() => {
+    if (!card) return;
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [card, onClose]);
+  if (!card) return null;
+  return (
+    <div className="inv-lightbox" role="dialog" aria-modal="true" aria-label={`Design ${card.code}`} onClick={onClose}>
+      <figure onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="btn icon ghost inv-lb-x" onClick={onClose} aria-label="Close">
+          <X />
+        </button>
+        <img src={apiUrl(card.photo)} alt={`Design ${card.code}`} />
+        <figcaption>
+          <strong>{card.code}</strong>
+          {card.colour && <> · {card.colour}</>}
+          {card.vno && card.vno !== card.code && <span className="muted"> · vendor no. {card.vno}</span>}
+          <div className="muted">
+            {card.vendor} · {card.outfit} · {inr(card.rate)} · {fmtInt(card.sold)} sold of {fmtInt(card.kept)} · {fmtInt(card.stock)} in stock · {card.shops} shops
+          </div>
+          <div className="muted">
+            Came in {card.first_in ?? "-"}
+            {card.last_in && card.last_in !== card.first_in && <>, last lot {card.last_in}</>} · last sale {card.last_sale ?? "never"}
+          </div>
+        </figcaption>
+      </figure>
+    </div>
+  );
+}
+
+/** Photo cards: what a design is, and the one line that matters for this list. */
+function Cards({ cards, line, onOpen, max = 24 }: { cards: InvCard[]; line: (c: InvCard) => ReactNode; onOpen: (c: InvCard) => void; max?: number }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? cards : cards.slice(0, max);
+  return (
+    <>
+      <div className="inv-cards">
+        {shown.map((c) => (
+          <article key={c.id} className="inv-card">
+            <Photo card={c} onOpen={() => onOpen(c)} />
+            <div className="inv-card-t" title={c.code}>{c.code}</div>
+            <div className="inv-card-s">
+              {c.colour || c.outfit} · {inr(c.rate)}
+            </div>
+            <div className="inv-card-l">{line(c)}</div>
+            <div className="inv-card-s" title={c.vendor}>{c.vendor}</div>
+          </article>
+        ))}
+      </div>
+      {cards.length > max && (
+        <button type="button" className="btn sm ghost inv-more" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${cards.length}`}
+        </button>
+      )}
+    </>
+  );
+}
+
+type Col = { label: string; cell: (c: InvCard) => ReactNode; num?: boolean };
+
+/** A list of designs with a small photo in each row. */
+function DesignRows({ rows, cols, onOpen, max = 20, name }: { rows: InvCard[]; cols: Col[]; onOpen: (c: InvCard) => void; max?: number; name: string }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, max);
+  return (
+    <>
+      <div className="inv-rows-wrap">
+        <table className="inv-rows" aria-label={name}>
+          <thead>
+            <tr>
+              <th>Design</th>
+              {cols.map((c) => (
+                <th key={c.label} className={c.num ? "num" : undefined}>
+                  {c.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((r) => (
+              <tr key={r.id}>
+                <td>
+                  <div className="inv-design">
+                    <Photo card={r} size="sm" onOpen={() => onOpen(r)} />
+                    <div>
+                      <strong>{r.code}</strong>
+                      <div className="muted">
+                        {[r.colour, r.vno && r.vno !== r.code ? `vendor no. ${r.vno}` : "", r.vendor].filter(Boolean).join(" · ")}
+                      </div>
+                    </div>
+                  </div>
+                </td>
+                {cols.map((c) => (
+                  <td key={c.label} className={c.num ? "num" : undefined}>
+                    {c.cell(r)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > max && (
+        <button type="button" className="btn sm ghost inv-more" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${rows.length}`}
+        </button>
+      )}
+    </>
+  );
+}
+
+const pct = (v: number) => `${Math.round(v)}%`;
+function Tone({ v, good, bad, low = false }: { v: number; good: number; bad: number; low?: boolean }) {
+  const cls = low ? (v <= good ? "pos" : v >= bad ? "neg" : "warn") : v >= good ? "pos" : v < bad ? "neg" : "warn";
+  return <span className={`inv-tone ${cls}`}>{pct(v)}</span>;
+}
+
+/* ------------------------------------------------------------------------------------------- operations */
+function Operations({ d, notices, toggle, values, fabricKnown }: { d: InvOps; notices: Notice[]; toggle: Toggle; values: Record<string, string[]>; fabricKnown: number }) {
+  const [open, setOpen] = useState<InvCard | null>(null);
+  const [money, setMoney] = useState(false);
+  return (
+    <>
+      <DataNotes notices={notices} />
+      <KpiStrip kpis={d.kpis} />
+      <Briefing items={d.highlights} />
+      <div className="rt-grid inv-gap">
+        <Panel title="What is in stock, by outfit" sub="Pieces in stock now. Click an outfit to look at it only." right={
+          <div className="seg" role="group" aria-label="Show">
+            <button type="button" aria-pressed={!money} onClick={() => setMoney(false)}>Pieces</button>
+            <button type="button" aria-pressed={money} onClick={() => setMoney(true)}>Value</button>
+          </div>
+        }>
+          {has(d.by_outfit) ? <HBars rowLabel={asIs} label="Stock by outfit" money={money} unit={money ? "" : "pcs"} data={money ? d.by_outfit_value : d.by_outfit} onPick={(c) => toggle("outfit", c)} picked={values.outfit} hint="Click a row to look at that outfit only." /> : <Empty>No stock.</Empty>}
+        </Panel>
+        <Panel title="Where the money sits" sub="Stock value (at purchase rate) by vendor. Click a vendor to look at it only.">
+          {has(d.by_vendor) ? <HBars rowLabel={asIs} label="Stock value by vendor" money data={d.by_vendor} max={15} onPick={(c) => toggle("vendor", c)} picked={values.vendor} /> : <Empty>No stock.</Empty>}
+        </Panel>
+      </div>
+      <div className="rt-grid inv-gap">
+        <Panel title="How old the stock is" sub="Pieces by days since the design's last lot came in.">
+          {has(d.ageing) ? <Bars label="Stock age" unit="pcs" height={230} data={d.ageing} colors={{ Pieces: "var(--accent)" }} /> : <Empty>No stock.</Empty>}
+        </Panel>
+        <Panel title="By price band" sub="Pieces in stock by purchase rate. Click a band to look at it only.">
+          {has(d.by_band) ? <Bars label="Stock by price band" unit="pcs" height={230} data={d.by_band} colors={{ Pieces: "var(--accent)" }} onPick={(c) => toggle("band", c)} picked={values.band} /> : <Empty>No stock.</Empty>}
+        </Panel>
+      </div>
+      <Panel title="Came in and went out, month by month" sub={`Pieces bought vs sold (net of shop returns) this year.${d.flow_partial ? " Fabric and price-band filters do not apply to this chart (Easy Trade's month totals have neither)." : ""}`}>
+        {has(d.flow) ? <Bars label="Bought and sold by month" unit="pcs" height={250} data={d.flow} colors={{ Bought: "var(--series-pale)", Sold: "var(--accent)" }} /> : <Empty>No months yet.</Empty>}
+      </Panel>
+      <Panel title="Biggest stock now" sub="The designs holding the most pieces. Click a photo to see it large.">
+        {d.biggest.length ? (
+          <Cards cards={d.biggest} max={12} onOpen={setOpen} line={(c) => <><b>{fmtInt(c.stock)} pcs</b> · {inr(c.value)} · {c.sold_pct.toFixed(0)}% sold</>} />
+        ) : (
+          <Empty>No stock.</Empty>
+        )}
+      </Panel>
+      <Panel title="Just in (last 30 days)" sub="Designs bought in the last 30 days and how they have started.">
+        {d.arrivals.length ? (
+          <Cards cards={d.arrivals} max={12} onOpen={setOpen} line={(c) => <><b>{fmtInt(c.s30)} sold</b> of {fmtInt(c.kept)} · {fmtInt(c.stock)} left</>} />
+        ) : (
+          <Empty>Nothing came in during the last 30 days.</Empty>
+        )}
+      </Panel>
+      <div className="rt-grid inv-gap">
+        <Panel title="By range" sub="Pieces in stock by range (department). Click one to look at it only.">
+          {has(d.by_dept) ? <HBars rowLabel={asIs} label="Stock by range" unit="pcs" data={d.by_dept} onPick={(c) => toggle("dept", c)} picked={values.dept} hint="Click a row to look at that range only." /> : <Empty>No stock.</Empty>}
+        </Panel>
+        <Panel title="By fabric" sub={`Fabric is known for about ${fabricKnown}% of designs (from the purchase sheet and design names); the rest show as Not recorded.`}>
+          {has(d.by_fabric) ? <HBars rowLabel={asIs} label="Stock by fabric" unit="pcs" data={d.by_fabric} onPick={(c) => toggle("fabric", c)} picked={values.fabric} hint="Click a row to look at that fabric only." /> : <Empty>No stock.</Empty>}
+        </Panel>
+        <Panel title="By godown" sub={d.godown_note}>
+          {d.godown.length ? <BarList label="Stock by godown" unit="pcs" items={d.godown} max={8} /> : <Empty>No godown stock.</Empty>}
+        </Panel>
+      </div>
+      <details className="po-more">
+        <summary>Stock table by outfit</summary>
+        <DataTable table={d.stock_table} name="flo-wing-inventory-outfits" maxRows={30} titleCaseFirst={false} />
+      </details>
+      <Lightbox card={open} onClose={() => setOpen(null)} />
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------- management */
+const MIX_TABS: { key: keyof InvMgmt["mix"]; label: string; chart?: "sold_pct_by_outfit" | "sold_pct_by_fabric" | "sold_pct_by_band"; filter?: string }[] = [
+  { key: "outfit", label: "Outfit", chart: "sold_pct_by_outfit", filter: "outfit" },
+  { key: "fabric", label: "Fabric", chart: "sold_pct_by_fabric", filter: "fabric" },
+  { key: "band", label: "Price", chart: "sold_pct_by_band", filter: "band" },
+  { key: "colour", label: "Colour" },
+  { key: "dept", label: "Range", filter: "dept" },
+];
+
+function StuckControls({ o, set }: { o: InvMgmt["stuck_options"]; set: (key: string, v: string[]) => void }) {
+  return (
+    <div className="inv-stuck-ctl">
+      <div className="seg" role="group" aria-label="No sale for">
+        {o.choices.map((n) => (
+          <button key={n} type="button" aria-pressed={o.idle === n} onClick={() => set("idle", [String(n)])}>
+            {n}+ days
+          </button>
+        ))}
+      </div>
+      <label>
+        Last lot from
+        <input className="field sm" type="date" value={o.from ?? ""} max={o.to ?? undefined} onChange={(e) => set("since", e.target.value ? [e.target.value] : [])} />
+      </label>
+      <label>
+        to
+        <input className="field sm" type="date" value={o.to ?? ""} min={o.from ?? undefined} onChange={(e) => set("until", e.target.value ? [e.target.value] : [])} />
+      </label>
+      {(o.from || o.to || o.idle !== 60) && (
+        <button type="button" className="btn sm ghost" onClick={() => { set("since", []); set("until", []); set("idle", []); }}>
+          Reset period
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Families({ list, onOpen }: { list: InvFamily[]; onOpen: (c: InvCard) => void }) {
+  return (
+    <div className="inv-cards">
+      {list.map((f) => (
+        <article key={f.family} className="inv-card">
+          <Photo card={{ photo: f.photo, code: f.family }} onOpen={() => onOpen(f.lead)} />
+          <div className="inv-card-t">{f.family}</div>
+          <div className="inv-card-s">{f.colours} colours · {fmtInt(f.speed)} pcs/mo</div>
+          <div className="inv-card-l">
+            <b className="pos">{f.left === 0 ? `sold out, ${fmtInt(f.sold)} pcs` : `${fmtInt(f.sold)} sold, ${fmtInt(f.left)} left`}</b>
+          </div>
+          <div className="inv-card-s" title={f.members.map((m) => `${m.colour || m.code}: ${m.sold}/${m.kept}`).join(", ")}>
+            {f.members.slice(0, 4).map((m) => m.colour || "-").join(", ")}
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function Management({ d, notices, toggle, values, set }: { d: InvMgmt; notices: Notice[]; toggle: Toggle; values: Record<string, string[]>; set: (key: string, v: string[]) => void }) {
+  const [open, setOpen] = useState<InvCard | null>(null);
+  const [mix, setMix] = useState<(typeof MIX_TABS)[number]["key"]>("outfit");
+  const tab = MIX_TABS.find((t) => t.key === mix)!;
+  const chart = tab.chart ? d[tab.chart] : undefined;
+  return (
+    <>
+      <DataNotes notices={notices} />
+      <KpiStrip kpis={d.kpis} />
+      <Briefing items={d.highlights} />
+
+      <Panel id="inv-repeat" title={`Repeat these: fast movers (${fmtInt(d.repeat_count)})`}
+        sub={`Sold 20+ pieces and 80%+ of what we kept, still selling (10+ in the last 30 days) and short of stock. "Top up" = two months of the design's own speed minus stock, rounded to 10. About ${fmtInt(d.repeat_topup)} pcs in all.`}>
+        {d.repeat.length ? (
+          <>
+            {has(d.fast) && <HBars rowLabel={asIs} label="Fastest designs (pieces a month)" unit="pcs/mo" data={d.fast} max={15} />}
+            <DesignRows name="Designs to repeat" rows={d.repeat} onOpen={setOpen} cols={[
+              { label: "Rate", cell: (r) => inr(r.rate), num: true },
+              { label: "Sold", cell: (r) => fmtInt(r.sold), num: true },
+              { label: "Speed", cell: (r) => `${Math.round(r.speed)}/mo`, num: true },
+              { label: "Last 90 days", cell: (r) => fmtInt(r.s90), num: true },
+              { label: "Shops", cell: (r) => r.shops, num: true },
+              { label: "In stock", cell: (r) => fmtInt(r.stock), num: true },
+              { label: "Top up", cell: (r) => <b>{fmtInt(r.topup ?? 0)} pcs</b>, num: true },
+            ]} />
+          </>
+        ) : (
+          <Empty>No design is selling fast with little left.</Empty>
+        )}
+      </Panel>
+
+      <Panel title="Best design families" sub="One design in its colours, sold 60%+ and still moving. The photo is the best-selling colour.">
+        {d.families.length ? <Families list={d.families} onOpen={setOpen} /> : <Empty>No family has sold enough yet.</Empty>}
+      </Panel>
+
+      <Panel id="inv-stuck" title={`What is stuck (${fmtInt(d.stuck_count)} designs, ${fmtInt(d.stuck_pcs)} pcs, ${inr(d.stuck_value)})`}
+        sub={`${d.stuck_options.min_left}+ pieces left and no sale for the period picked (never sold: counted from when it came in). Narrow it to lots that came in between two dates.`}>
+        <StuckControls o={d.stuck_options} set={set} />
+        {d.stuck.length ? (
+          <>
+            <div className="rt-grid inv-gap">
+              <div>
+                <div className="inv-sub">Money stuck by days without a sale</div>
+                {has(d.stuck_by_idle) ? <Bars label="Stuck value by idle days" money height={200} data={d.stuck_by_idle} colors={{ Value: "var(--neg)" }} /> : null}
+              </div>
+              <div>
+                <div className="inv-sub">By vendor (click to look at one)</div>
+                <HBars rowLabel={asIs} label="Stuck value by vendor" money data={d.stuck_by_vendor} max={8} colors={{ Value: "var(--neg)" }} onPick={(c) => toggle("vendor", c)} picked={values.vendor} />
+              </div>
+              <div>
+                <div className="inv-sub">By outfit</div>
+                <HBars rowLabel={asIs} label="Stuck value by outfit" money data={d.stuck_by_outfit} max={8} colors={{ Value: "var(--neg)" }} onPick={(c) => toggle("outfit", c)} picked={values.outfit} hint="Click a row to look at that outfit only." />
+              </div>
+            </div>
+            <DesignRows name="Stuck designs" rows={d.stuck} onOpen={setOpen} cols={[
+              { label: "Rate", cell: (r) => inr(r.rate), num: true },
+              { label: "Bought", cell: (r) => fmtInt(r.bought), num: true },
+              { label: "Sold", cell: (r) => fmtInt(r.sold), num: true },
+              { label: "Sold %", cell: (r) => <Tone v={r.sold_pct} good={70} bad={40} />, num: true },
+              { label: "Left", cell: (r) => fmtInt(r.stock), num: true },
+              { label: "Value stuck", cell: (r) => inr(r.value), num: true },
+              { label: "No sale for", cell: (r) => `${r.idle} days`, num: true },
+              { label: "Last lot", cell: (r) => r.last_in ?? "-" },
+            ]} />
+            {d.stuck_count > d.stuck.length && <p className="wrong-note">The {d.stuck.length} with the most money stuck are listed; the PDF report has the same order.</p>}
+          </>
+        ) : (
+          <Empty>Nothing is stuck for this period.</Empty>
+        )}
+      </Panel>
+
+      <Panel title="What sells: outfit, fabric, price, colour" sub="Sold % = pieces sold out of pieces kept. Speed = pieces a typical design in the group sells a month."
+        right={
+          <div className="seg" role="group" aria-label="Break down by">
+            {MIX_TABS.map((t) => (
+              <button key={t.key} type="button" aria-pressed={mix === t.key} onClick={() => setMix(t.key)}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+        }>
+        {chart && has(chart) && (
+          <Bars label={`Sold % by ${tab.label.toLowerCase()}`} unit="%" height={220} data={chart} colors={{ "Sold %": "var(--accent)" }}
+            onPick={tab.filter ? (c) => toggle(tab.filter!, c) : undefined} picked={tab.filter ? values[tab.filter] : undefined} />
+        )}
+        <DataTable table={d.mix[mix]} name={`flo-wing-inventory-${mix}`} maxRows={20} titleCaseFirst={false} />
+      </Panel>
+
+      <div className="rt-grid inv-gap">
+        <Panel title="Bought vs sold, month by month (Rs)" sub="Purchases and sales this year, at Easy Trade's amounts.">
+          {has(d.trend) ? (
+            <Lines label="Bought and sold value by month" money height={240} categories={d.trend.categories}
+              series={d.trend.series.map((s, i) => ({ name: s.name, values: s.values, fill: i === 1 }))} />
+          ) : (
+            <Empty>No months yet.</Empty>
+          )}
+        </Panel>
+        <Panel title="Speed by outfit" sub="Pieces sold a month, all designs of the outfit together.">
+          {has(d.speed_by_outfit) ? <HBars rowLabel={asIs} label="Speed by outfit" unit="pcs/mo" data={d.speed_by_outfit} onPick={(c) => toggle("outfit", c)} picked={values.outfit} hint="Click a row to look at that outfit only." /> : <Empty>Nothing sold yet.</Empty>}
+        </Panel>
+      </div>
+
+      <Panel title={`Designs that come back (${fmtInt(d.returns_count)})`} sub="A fifth or more of the lot came back: sent back to the vendor plus returned by shops. Take these only with an exchange promise.">
+        {d.returns.length ? (
+          <DesignRows name="Designs that come back" rows={d.returns} onOpen={setOpen} max={10} cols={[
+            { label: "Bought", cell: (r) => fmtInt(r.bought), num: true },
+            { label: "Sent back", cell: (r) => fmtInt(r.sent_back), num: true },
+            { label: "Shop returns", cell: (r) => fmtInt(r.returned), num: true },
+            { label: "Total back", cell: (r) => <Tone v={r.back_pct} good={10} bad={20} low />, num: true },
+            { label: "Shops", cell: (r) => r.shops, num: true },
+            { label: "In stock", cell: (r) => fmtInt(r.stock), num: true },
+          ]} />
+        ) : (
+          <Empty>No design had a fifth or more of the lot come back.</Empty>
+        )}
+      </Panel>
+
+      <Panel title="Vendors" sub="How each vendor's designs sell, come back and sit in stock.">
+        <DataTable table={d.vendors} name="flo-wing-inventory-vendors" maxRows={15} titleCaseFirst={false} />
+      </Panel>
+      <Lightbox card={open} onClose={() => setOpen(null)} />
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------- page */
+export default function Inventory() {
+  const [view, setView] = useState<View>(remembered);
+  const { values, set, reset, active } = useFilters(INVENTORY_KEYS);
+  const q = useDashboard<InventoryData>("/inventory", inventoryParams(values));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const toggle: Toggle = (key, value) => {
+    const now = values[key] ?? [];
+    set(key, now.includes(value) ? now.filter((v) => v !== value) : [...now, value]);
+  };
+  const pick = (v: View) => {
+    setView(v);
+    try {
+      localStorage.setItem(KEY, v);
+    } catch {
+      /* ignore */
+    }
+  };
+  const report = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await download("/inventory/report.pdf", inventoryParams(values), "Inventory_report.pdf");
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const filterCount = ["vendor", "outfit", "fabric", "dept", "band"].reduce((n, k) => n + (values[k]?.length ? 1 : 0), 0);
+  return (
+    <div className="page inv-page">
+      <PageState q={q}>
+        {(d) => (
+          <>
+            <div className="page-head">
+              <div>
+                <h1>Inventory report</h1>
+                <p className="lede">
+                  {view === "ops"
+                    ? "Live stock from Easy Trade: how much we hold, in what, from whom, and how old it is."
+                    : "Live from Easy Trade: what to repeat, what is stuck, and what sells by outfit, fabric, price and colour."}
+                </p>
+              </div>
+              <div className="stamp" title="When the stock was last read from Easy Trade (India time). It is re-read every half hour in working hours.">
+                Easy Trade read at {clockIST(d.meta.synced_at)}
+                {d.meta.stale && <span className="demo"> · updating</span>}
+              </div>
+            </div>
+            <div className="inv-bar">
+              <div className="seg" role="group" aria-label="View">
+                <button type="button" aria-pressed={view === "ops"} onClick={() => pick("ops")}>
+                  Operations
+                </button>
+                <button type="button" aria-pressed={view === "mgmt"} onClick={() => pick("mgmt")}>
+                  Management
+                </button>
+              </div>
+              <button type="button" className="btn primary" onClick={report} disabled={busy} aria-describedby="inv-report-hint">
+                <Download aria-hidden="true" />
+                {busy ? "Making the report…" : "Download report"}
+              </button>
+            </div>
+            <span id="inv-report-hint" hidden>A PDF of what to buy and what to skip, for the filters picked here.</span>
+            {err && <p className="inv-err" role="alert">{err}</p>}
+            <FilterBar active={filterCount} onReset={() => { reset(); }}>
+              <MultiSelect label="Vendor" options={d.options.vendor ?? []} value={values.vendor} onChange={(v) => set("vendor", v)} pretty={asIs} />
+              <MultiSelect label="Outfit" options={d.options.outfit ?? []} value={values.outfit} onChange={(v) => set("outfit", v)} pretty={asIs} />
+              <MultiSelect label="Fabric" options={d.options.fabric ?? []} value={values.fabric} onChange={(v) => set("fabric", v)} pretty={asIs} />
+              <MultiSelect label="Range" options={d.options.dept ?? []} value={values.dept} onChange={(v) => set("dept", v)} pretty={asIs} />
+              <MultiSelect label="Price band" options={d.options.band ?? []} value={values.band} onChange={(v) => set("band", v)} pretty={asIs} />
+            </FilterBar>
+            {d.loaded && (
+              <p className="wrong-note">
+                {filterCount > 0
+                  ? `${fmtInt(d.loaded.shown)} of ${fmtInt(d.loaded.designs)} designs match your filters.`
+                  : `${fmtInt(d.loaded.in_stock)} designs in stock, out of ${fmtInt(d.loaded.designs)} that moved this year (stock as of ${d.loaded.as_of}).`}
+                {active > filterCount && view === "ops" && " The stuck period you picked applies on Management."}
+              </p>
+            )}
+            {view === "ops" ? (
+              <Operations d={d.ops} notices={d.notices} toggle={toggle} values={values} fabricKnown={d.loaded?.fabric_known_pct ?? 0} />
+            ) : (
+              <Management d={d.mgmt} notices={d.notices} toggle={toggle} values={values} set={set} />
+            )}
+          </>
+        )}
+      </PageState>
+    </div>
+  );
+}

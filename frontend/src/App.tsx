@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, getToken, setToken, tokenExpiry } from "./api/client";
 import { useHealth, useStatus } from "./api/hooks";
+import { preloadInventory } from "./api/inventory";
 import { Assistant } from "./components/assistant/Assistant";
 import { Wordmark } from "./components/Brand";
 import { Preloader } from "./components/Preloader";
@@ -22,6 +23,7 @@ const Vendors = lazy(() => import("./pages/Vendors"));
 const PoTracker = lazy(() => import("./pages/PoTracker"));
 const BillsNoPo = lazy(() => import("./pages/BillsNoPo"));
 const PurchaseTracker = lazy(() => import("./pages/PurchaseTracker"));
+const Inventory = lazy(() => import("./pages/Inventory"));
 const Landing = lazy(() => import("./landing/Landing"));
 
 function SignIn({ onDone }: { onDone: () => void }) {
@@ -104,8 +106,15 @@ function Gate() {
 
 function Dashboard() {
   const status = useStatus();
+  const qc = useQueryClient();
   const [loading, setLoading] = useState(introWanted);
   useEffect(() => markEntered(), []);
+  // The Inventory report is the heaviest page: load its data and code in the background once the dashboard is up,
+  // so it opens instantly (the server keeps the same answer ready, see /api/warm).
+  useEffect(() => {
+    const id = window.setTimeout(() => preloadInventory(qc), 2500);
+    return () => window.clearTimeout(id);
+  }, [qc]);
   const finish = () => {
     try {
       sessionStorage.setItem("flowing-intro", "1");
@@ -130,6 +139,7 @@ function Dashboard() {
           <Route path="/po-tracker" element={<PoTracker />} />
           <Route path="/bills-no-po" element={<BillsNoPo />} />
           <Route path="/purchase" element={<PurchaseTracker />} />
+          <Route path="/inventory" element={<Inventory />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>

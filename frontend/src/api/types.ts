@@ -549,3 +549,107 @@ export interface PurchaseData extends Envelope {
 export interface MissingBill { bill: string; et: string; po: string; kind: "with" | "link" | "no"; date: string }
 export interface MissingRow { design: string; item: string; vendor: string; qty: number; amount: number; n_bills: number; bills: MissingBill[] }
 export interface MissingGroup { designs: number; value: number; pcs: number; rows: MissingRow[] }
+
+/* ---------------------------------------------------------------- Inventory report (Easy Trade) */
+export interface InvCard {
+  id: number;
+  code: string;
+  vno: string;
+  colour: string;
+  family: string;
+  vendor: string;
+  outfit: string;
+  fabric: string;
+  range: string;
+  rate: number;
+  stock: number;
+  value: number;
+  bought: number;
+  kept: number;
+  sold: number;
+  sold_pct: number;
+  s30: number;
+  s90: number;
+  speed: number;
+  shops: number;
+  idle: number;
+  age: number;
+  back_pct: number;
+  returned: number;
+  sent_back: number;
+  first_in: string | null;
+  last_in: string | null;
+  last_sale: string | null;
+  photo: string;
+  topup?: number;
+}
+
+export interface InvFamily {
+  family: string;
+  vendor: string;
+  colours: number;
+  sold: number;
+  sold_pct: number;
+  left: number;
+  speed: number;
+  photo: string;
+  lead: InvCard;
+  members: { code: string; colour: string; sold: number; kept: number; left: number; rate: number }[];
+}
+
+export interface InvOps {
+  kpis: Kpi[];
+  highlights: Highlight[];
+  by_outfit: SeriesChart;
+  by_outfit_value: SeriesChart;
+  by_dept: SeriesChart;
+  by_fabric: SeriesChart;
+  by_vendor: SeriesChart;
+  by_band: SeriesChart;
+  ageing: SeriesChart;
+  ageing_value: SeriesChart;
+  flow: SeriesChart;
+  flow_value: SeriesChart;
+  flow_partial: boolean;
+  godown: Slice[];
+  godown_note: string;
+  biggest: InvCard[];
+  arrivals: InvCard[];
+  stock_table: TableData;
+}
+
+export interface InvMgmt {
+  kpis: Kpi[];
+  highlights: Highlight[];
+  repeat: InvCard[];
+  repeat_count: number;
+  repeat_topup: number;
+  fast: SeriesChart;
+  speed_by_outfit: SeriesChart;
+  families: InvFamily[];
+  stuck: InvCard[];
+  stuck_count: number;
+  stuck_pcs: number;
+  stuck_value: number;
+  stuck_by_idle: SeriesChart;
+  stuck_by_vendor: SeriesChart;
+  stuck_by_outfit: SeriesChart;
+  stuck_options: { idle: number; choices: number[]; from: string | null; to: string | null; min_left: number };
+  returns: InvCard[];
+  returns_count: number;
+  mix: Record<"outfit" | "fabric" | "band" | "colour" | "dept", TableData>;
+  sold_pct_by_outfit: SeriesChart;
+  sold_pct_by_fabric: SeriesChart;
+  sold_pct_by_band: SeriesChart;
+  vendors: TableData;
+  trend: SeriesChart;
+}
+
+export interface InventoryData extends Envelope {
+  title: string;
+  loaded: { designs: number; shown: number; in_stock: number; fabric_known_pct: number; as_of: string } | null;
+  options: Options;
+  notices: Notice[];
+  ops: InvOps;
+  mgmt: InvMgmt;
+}
