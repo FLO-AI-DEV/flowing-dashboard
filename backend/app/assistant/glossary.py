@@ -30,7 +30,8 @@ TERMS: list[Term] = [
          "explains it.", "Top of every page"),
     Term("Dashboard", ("dashboard",),
          "One screen that reads Flo-Wing's Google Sheets every minute and shows the important numbers and lists. "
-         "It only reads the order, payment, enquiry and returns sheets; it never changes them.", "Whole app"),
+         "It only reads the order, payment, enquiry, returns and purchase (Easy Trade) sheets; it never changes them.",
+         "Whole app"),
     Term("Filter", ("filter", "filters"),
          "Shows only part of the data, e.g. one month, channel or sales person. Clear the filter to see everything.",
          "Below each page title"),
@@ -117,6 +118,46 @@ TERMS: list[Term] = [
          "Quality check found a real defect: the return is accepted.", "Sales returns", True),
     Term("90-day policy", ("policy", "90 day", "90-day", "return policy"),
          "A return is accepted only within 90 days of the bill date, and only for a genuine defect.", "Sales returns"),
+    # ------------------------------------------------------------------ merch (purchase side)
+    Term("Easy Trade", ("easy trade", "easytrade", "et"),
+         "The company's ERP (Easy Trade Plus). Purchase orders and purchase bills are entered there, and a sync copies "
+         "them into the Order Status workbook that the Merchandise pages read.", "PO tracker, Bills without PO, Purchase tracker"),
+    Term("Vendor visit", ("vendor visit", "vendor visits", "supplier visit", "order to vendors"),
+         "One row of the Order to vendors sheet: a supplier the merch team contacted, whether it was selected, and how "
+         "far it has got: PO details received, order placed, PO issued, PO sent to vendor.", "Vendor visits"),
+    Term("Selected / reworking", ("selected", "reworking", "rework"),
+         "On a vendor visit: Selected = the team will buy from this supplier; Reworking = samples or terms are being "
+         "redone; No = not selected.", "Vendor visits"),
+    Term("Sent, no PO found", ("sent no po", "sent, no po found", "no po found"),
+         "A supplier marked PO sent to vendor in the visit log, but no purchase order for it is in Easy Trade yet.",
+         "Vendor visits", True),
+    Term("PO tracker", ("po tracker", "purchase order tracker"),
+         "Every open purchase-order line from Easy Trade since 1 Oct 2026: ordered, received and pending pieces, and "
+         "the delivery date the vendor promised. Lines closed in Easy Trade are left out.", "PO tracker"),
+    Term("Vendor PO (purchase order)", ("vendor po", "vendor pos", "purchase order", "purchase orders"),
+         "An order Flo-Wing places with a vendor in Easy Trade (not the same as the PO on a client's sale order).",
+         "PO tracker, Purchase tracker"),
+    Term("Past delivery date", ("past delivery", "past delivery date", "late po", "late pos", "delivery date"),
+         "An open PO line whose promised delivery date has gone by with pieces still pending; the vendor is on the call "
+         "list.", "PO tracker", True),
+    Term("Pending pieces", ("pending pcs", "pending pieces", "pending qty"),
+         "Pieces ordered on a PO line minus pieces received against it. Most bills are entered without the PO link, so "
+         "pending is overstated until bills are matched to their PO.", "PO tracker", True),
+    Term("Rate difference", ("rate difference", "rate diff", "billed rate"),
+         "A PO line where the rate on the vendor's bill differs from the PO rate.", "PO tracker", True),
+    Term("Bill without PO", ("bill without po", "bills without po", "bills no po", "without po", "no po"),
+         "A purchase bill in Easy Trade that is not linked to any purchase order.", "Bills without PO, Purchase tracker", True),
+    Term("PO exists, not linked", ("not linked", "po exists", "po exists not linked", "unlinked"),
+         "A purchase bill for which a matching PO is in Easy Trade, but the bill was entered without linking it. Fix it "
+         "by linking the bill to that PO.", "Bills without PO, Purchase tracker", True),
+    Term("FLO Jaipur bills", ("flo jaipur", "own unit", "own bills"),
+         "Bills from FLO Jaipur, the company's own unit. They need no PO and are shown apart.", "Bills without PO"),
+    Term("Purchase tracker", ("purchase tracker",),
+         "Every purchase bill line since 1 Oct from Easy Trade, split into with PO, PO exists but not linked, and "
+         "without PO, by vendor, month, department, fabric and cut.", "Purchase tracker"),
+    Term("Merchandise", ("merchandise", "merch", "merchandising", "merchandiser"),
+         "The purchase side of the business: choosing suppliers, placing POs with vendors and receiving the goods. "
+         "Its pages are Vendor visits, PO tracker, Bills without PO and Purchase tracker.", "Sidebar"),
 ]
 
 MEANING = re.compile(

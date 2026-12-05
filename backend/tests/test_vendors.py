@@ -51,7 +51,7 @@ def test_handover_matches_easy_trade_vendor_names():
     import pandas as pd
     d = parse(["12/11/2026", "Jaipur", "ROOP RANG FAB TEX (JAIPUR) MSME-031", "Factory Visited", "Yes",
                "YES", "YES", "YES", "YES", "500"])
-    po = {"lines": pd.DataFrame({"vendor": ["ROOP RANG FAB TEX (JAIPUR)-MSME-031"], "po": ["FWPO-00900/2627"],
+    po = {"lines": pd.DataFrame({"vendor": ["ROOP RANG FAB TEX (JAIPUR)-MSME-031"], "city": ["Jaipur"], "po": ["FWPO-00900/2627"],
                                  "order": [pd.Timestamp("2026-11-14")], "qty": [480.0], "order_amt": [96000.0],
                                  "pending": [80.0]})}
     out = vd.vendors_dashboard(d, po, today=TODAY)

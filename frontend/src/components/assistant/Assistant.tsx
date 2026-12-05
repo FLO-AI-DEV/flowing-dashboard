@@ -7,7 +7,7 @@
 import { ArrowUpRight, RotateCcw, SendHorizontal, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { api } from "../../api/client";
+import { api, apiStream } from "../../api/client";
 import { RichText } from "./rich";
 import { Robot } from "./Robot";
 import "./assistant.css";
@@ -58,6 +58,10 @@ const STARTERS: Record<string, string[]> = {
   "/returns": ["Pieces returned", "Top client by returns", "QC fail kya hai?"],
   "/team": ["Which sales person has the most late orders?", "Mona ke paas kitne waiting hai?"],
   "/clients": ["Top 5 clients by orders", "Clients quiet 30+ days"],
+  "/vendors": ["How many suppliers were selected?", "Sent, no PO found", "What is a vendor visit?"],
+  "/po-tracker": ["Late vendor POs", "Top vendor by pending pcs", "Pending pcs on vendor POs"],
+  "/bills-no-po": ["Bills to link to a PO", "Bills with no PO", "PO exists, not linked ka matlab?"],
+  "/purchase": ["Total purchase", "Purchase without PO", "Top vendor by purchase"],
 };
 
 function load(): { msgs: Msg[]; ctx: Record<string, unknown> | null } {
@@ -95,6 +99,7 @@ export function Assistant() {
   const [{ msgs, ctx }, setState] = useState(load);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [live, setLive] = useState({ status: "", text: "" });   // the answer being written
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
@@ -109,7 +114,7 @@ export function Assistant() {
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [msgs, busy, open]);
+  }, [msgs, busy, open, live]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -143,13 +148,30 @@ export function Assistant() {
     push({ role: "user", text: message });
     setDraft("");
     setBusy(true);
+    setLive({ status: "", text: "" });
+    const req = { message, context: ctx, session_id: sid.current };
     try {
-      const r = await api<ChatReply>("/chat", undefined, { method: "POST", body: JSON.stringify({ message, context: ctx, session_id: sid.current }) });
-      push({ role: "bot", text: r.answer, page: r.page, pageLabel: r.page_label }, r.understood ? r.context : ctx);
+      let r: ChatReply | null = null;
+      try {
+        // Streamed: what is being looked up, then the answer word by word; the last line is the full reply.
+        await apiStream("/chat/stream", req, (ev) => {
+          if (ev.t === "status") setLive((l) => ({ ...l, status: String(ev.text ?? "") }));
+          else if (ev.t === "delta") setLive((l) => ({ ...l, text: l.text + String(ev.text ?? "") }));
+          else if (ev.t === "reset") setLive((l) => ({ ...l, text: "" }));
+          else if (ev.t === "done") r = ev.reply as ChatReply;
+        });
+      } catch (e) {
+        if ((e as { status?: number }).status === 401) throw e;
+      }
+      // Streaming not available (an older server, a proxy that buffers): ask the plain way.
+      if (!r) r = await api<ChatReply>("/chat", undefined, { method: "POST", body: JSON.stringify(req) });
+      const reply: ChatReply = r;
+      push({ role: "bot", text: reply.answer, page: reply.page, pageLabel: reply.page_label }, reply.understood ? reply.context : ctx);
     } catch (e) {
       push({ role: "bot", text: (e as Error).message || "Something went wrong. Please try again.", error: true, retry: message });
     } finally {
       setBusy(false);
+      setLive({ status: "", text: "" });
       inputRef.current?.focus();
     }
   };
@@ -248,11 +270,17 @@ export function Assistant() {
                 )}
               </div>
             ))}
-            {busy && (
-              <div className="fa-msg bot fa-typing" aria-label="Flo-Wing Assistant is typing">
+            {busy && live.text && (
+              <div className="fa-msg bot" aria-busy="true">
+                <RichText text={live.text} />
+              </div>
+            )}
+            {busy && !live.text && (
+              <div className="fa-msg bot fa-typing" aria-label={live.status || "Flo-Wing Assistant is typing"}>
                 <i />
                 <i />
                 <i />
+                {live.status && <span className="fa-status">{live.status}</span>}
               </div>
             )}
           </div>

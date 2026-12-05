@@ -34,8 +34,16 @@ TABLES = {
     "payments": ("payments", "one sales order (SO) on the CRM payment follow-up sheet: amount, status, who follows it up"),
     "enquiries": ("enquiries", "one customer-care enquiry: client, what it is about, status, who handles it, days open"),
     "returns": ("returns", "one returned line (sales returns / GR sheet): client, bill, pieces, QC pass / fail, reason"),
+    "vendor_visits": ("vendors", "one supplier contacted by the merch team (Order to vendors sheet): city, selected or not, "
+                      "the PO steps done, the next step it waits for"),
+    "po_lines": ("po_tracker", "one open purchase-order line to a vendor (Easy Trade): design, ordered / received / pending pcs, "
+                 "rate, delivery date, days late"),
+    "bills_no_po": ("bills_no_po", "one purchase bill line not linked to a PO (Easy Trade): vendor, bill, pcs, amount, whether "
+                    "a PO exists for it, days since entry"),
+    "purchases": ("purchase", "one purchase bill line since 1 Oct (Easy Trade): vendor, design, pcs, amount, department, "
+                  "fabric, cut, with PO / PO exists not linked / without PO"),
 }
-MONEY = {"amount", "part_paid"}
+MONEY = {"amount", "part_paid", "order_value", "pending_value", "rate", "billed_rate"}
 
 OPS = ("not contains", "contains", "starts with", ">=", "<=", "!=", "=", ">", "<", " in ")
 FILTER = re.compile(r"^\s*(.+?)\s*(not contains|contains|starts with|>=|<=|!=|==|=|>|<|\bin\b|\bis\b)\s*(.*?)\s*$", re.I)
@@ -113,13 +121,17 @@ class DataTools:
         self.store = store
         self._lock = threading.Lock()
         self._cache: tuple[str, dict] | None = None
-        self._pool = ThreadPoolExecutor(max_workers=6)
+        self._pool = ThreadPoolExecutor(max_workers=8)
 
     # ------------------------------------------------------------------------------------------- tables
     def _datasets(self):
-        ds = self.store.datasets(["orders", "payments", "enquiries"])
-        ds["returns"] = self.store.returns_dataset("fy")
-        return ds
+        # All eight at once: one after another, a cold start waited for the sum of every sheet's read time.
+        loads = {"orders": lambda: self.store.dataset("orders"), "payments": lambda: self.store.dataset("payments"),
+                 "enquiries": lambda: self.store.dataset("enquiries"), "returns": lambda: self.store.returns_dataset("fy"),
+                 "vendors": self.store.vendors_dataset, "po_tracker": self.store.po_tracker_dataset,
+                 "bills_no_po": self.store.bills_dataset, "purchase": self.store.purchase_dataset}
+        futures = {k: self._pool.submit(f) for k, f in loads.items()}
+        return {k: f.result() for k, f in futures.items()}
 
     def all_tabs(self, kind) -> list[str]:
         return [t for t, _ in self.store.tabs(SHEET_REGISTRY[kind]["id"])]
@@ -464,4 +476,50 @@ def build_tables(ds: dict) -> dict[str, pd.DataFrame]:
             "qc_fail": x["fail_n"], "amount": x["amount_n"], "reason": _txt(x["reason_text"]),
             "reason_group": _txt(x["reason_group"]), "needs_call": x["needs_call"], "outside_90_day_policy": x["over_policy"],
             "barcode": _txt(x["barcode"]), "color": _txt(x["color"])}).reset_index(drop=True)
+    _merch_tables(ds, out)
     return out
+
+
+def _data(ds: dict, kind: str, *path: str) -> pd.DataFrame | None:
+    d = ds.get(kind)
+    frame = d.data if d is not None else None
+    for key in path:
+        frame = frame.get(key) if isinstance(frame, dict) else None
+    return frame if isinstance(frame, pd.DataFrame) and not frame.empty else None
+
+
+def _merch_tables(ds: dict, out: dict):
+    """Purchase side: the same parsed rows the Merchandise pages use."""
+    v = _data(ds, "vendors", "visits")
+    if v is not None:
+        out["vendor_visits"] = pd.DataFrame({
+            "date": v["date"], "month": v["month"], "supplier": _txt(v["supplier"]), "city": _txt(v["city"]),
+            "found_through": _txt(v["via_tidy"]), "selected": _txt(v["sel"]), "po_details_received": _txt(v["details"]),
+            "order_placed": _txt(v["order"]), "po_issued": _txt(v["issued"]), "po_sent_to_vendor": _txt(v["sent"]),
+            "waiting_for": _txt(v["next"]), "days_since_visit": v["waiting"], "pcs": v["pcs_n"],
+            "remarks": _txt(v["remarks"])}).reset_index(drop=True)
+    p = _data(ds, "po_tracker", "lines")
+    if p is not None:
+        out["po_lines"] = pd.DataFrame({
+            "po": _txt(p["po"]), "vendor": _txt(p["vendor"]), "city": _txt(p["city"]), "order_date": p["order"],
+            "order_month": p["omonth"], "delivery_date": p["delivery"], "delivery_month": p["dmonth"],
+            "design": _txt(p["design"]), "item": _txt(p["item"]), "department": _txt(p["dept"]), "fabric": _txt(p["fabric"]),
+            "pattern": _txt(p["pattern"]), "ordered_pcs": p["qty"], "received_pcs": p["recv"], "pending_pcs": p["pending"],
+            "rate": p["rate"], "billed_rate": p["arate"], "order_value": p["order_amt"], "pending_value": p["pending_amt"],
+            "days_late": p["late"], "past_delivery": p["overdue"], "due_soon": p["due_soon"],
+            "rate_differs": p["ratediff"]}).reset_index(drop=True)
+    b = _data(ds, "bills_no_po", "bills", "lines")
+    if b is not None:
+        out["bills_no_po"] = pd.DataFrame({
+            "entry_date": b["entry"], "vendor": _txt(b["vendor"]), "city": _txt(b["city"]), "et_purchase_no": _txt(b["pno"]),
+            "vendor_bill": _txt(b["vbill"]), "design": _txt(b["design"]), "item": _txt(b["item"]), "pcs": b["qty"],
+            "rate": b["rate"], "amount": b["amount"], "po_exists_not_linked": b["link"], "matching_po": _txt(b["po"]),
+            "flo_jaipur": b["own"], "days_since_entry": b["days"]}).reset_index(drop=True)
+    u = _data(ds, "purchase", "lines")
+    if u is not None:
+        out["purchases"] = pd.DataFrame({
+            "date": u["date"], "month": u["month"], "vendor": _txt(u["vendor"]), "city": _txt(u["city"]),
+            "et_purchase_no": _txt(u["pno"]), "vendor_bill": _txt(u["vbill"]), "po": _txt(u["po"]), "design": _txt(u["design"]),
+            "item": _txt(u["item"]), "department": _txt(u["dept"]), "fabric": _txt(u["fabric"]), "pattern": _txt(u["pattern"]),
+            "pcs": u["qty"], "rate": u["rate"], "amount": u["amount"],
+            "po_status": u["kind"].map({"with": "with PO", "link": "PO exists, not linked", "no": "without PO"})}).reset_index(drop=True)

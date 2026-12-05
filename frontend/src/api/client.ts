@@ -15,10 +15,28 @@ export function getToken(): string | null {
   }
 }
 
+/** When a sign-in token stops working (ms since epoch), read from its own payload; 0 if it can't be read. */
+export function tokenExpiry(token: string | null): number {
+  if (!token) return 0;
+  try {
+    const payload = token.split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+    const exp = Number(JSON.parse(atob(payload + "=".repeat((4 - (payload.length % 4)) % 4))).exp);
+    return Number.isFinite(exp) ? exp * 1000 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Where the last data shown is saved in this browser (see main.tsx). Removed with the sign-in. */
+export const PERSIST_KEY = "flo-data";
+
 export function setToken(token: string | null) {
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    else {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(PERSIST_KEY);
+    }
   } catch {
     /* storage blocked: the session still works until reload */
   }
@@ -43,6 +61,38 @@ export function toQuery(params: Params = {}): string {
   }
   const s = q.toString();
   return s ? `?${s}` : "";
+}
+
+/** POSTs `body` and calls `onLine` with each JSON line of the answer as it arrives (see /api/chat/stream).
+ *  Throws ApiError like api() when the request fails before anything arrives. */
+export async function apiStream(path: string, body: unknown, onLine: (line: Record<string, unknown>) => void): Promise<void> {
+  const headers: Record<string, string> = { Accept: "application/x-ndjson", "Content-Type": "application/json" };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiError(0, "Can't reach the server. Check your connection and try again.");
+  }
+  if (!res.ok || !res.body) {
+    if (res.status === 401) window.dispatchEvent(new Event("flo:signed-out"));
+    throw new ApiError(res.status, `The server answered ${res.status}.`);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    buf += dec.decode(value ?? new Uint8Array(), { stream: !done });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) onLine(JSON.parse(line));
+    }
+    if (done) break;
+  }
 }
 
 export async function api<T>(path: string, params?: Params, init?: RequestInit): Promise<T> {

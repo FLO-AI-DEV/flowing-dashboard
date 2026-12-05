@@ -11,6 +11,9 @@ import hashlib
 import hmac
 import json
 import os
+import queue
+import re
+import threading
 import time
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -20,11 +23,19 @@ import pandas as pd
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
 from .config import SHEET_REGISTRY, get_settings
-from .core import FY_LABEL, FY_MONTH_LABELS, now_ist
+from .core import FY_LABEL, FY_MONTH_LABELS, MONTHNO_TO_LABEL, now_ist
+from .assistant import Assistant
+from .assistant import glossary
+from .assistant import merch
+from .assistant.analyst import GeminiAnalyst, build_facts, wants_analysis
+from .assistant.datatools import DataTools
+from .assistant.gemini import GeminiInterpreter
+from .assistant.memory import AnswerCache, ChatMemory
+from .assistant.fmt import value as fmt_value
 from .dashboards import enquiries as enqs
 from .dashboards import orders as ords
 from .dashboards import payments as pays
@@ -44,17 +55,18 @@ def get_store() -> DataStore:
     settings = get_settings()
     if settings.data_source == "google":
         from .sources.google import GoogleSheetSource
-        source = GoogleSheetSource(settings.service_account_info)
-    else:
-        from .sources.demo import DemoSheetSource
-        source = DemoSheetSource()
-    return DataStore(source, settings)
+        from .sharedcache import SharedCache
+        return DataStore(GoogleSheetSource(settings.service_account_info), settings, shared=SharedCache.from_env())
+    from .sources.demo import DemoSheetSource
+    return DataStore(DemoSheetSource(), settings)
 
 
 @asynccontextmanager
 async def lifespan(_app):
     if os.getenv("SERVE_FRONTEND") == "1" or os.getenv("KEEP_WARM") == "1":    # a long-running local server
         get_store().keep_warm()
+    if os.getenv("WARM_UP", "on").strip().lower() not in ("off", "0", "false", "no"):
+        threading.Thread(target=_warm_up, daemon=True).start()
     yield
 
 
@@ -153,6 +165,26 @@ def _envelope(body: dict, *datasets: Dataset) -> dict:
             **body}
 
 
+_built: "dict[tuple, dict]" = {}
+_built_lock = threading.Lock()
+
+
+def _memo(name: str, datasets: tuple, params, build) -> dict:
+    """A page built from the same data version (and filters) as before is served as it was built: the Merchandise
+    pages take seconds of pandas work per build on Vercel, and their sheets change far less often than they are opened."""
+    key = (name, tuple(d.version for d in datasets), json.dumps(params, sort_keys=True, default=str))
+    with _built_lock:
+        hit = _built.get(key)
+    if hit is not None:
+        return hit
+    body = build()
+    with _built_lock:
+        if len(_built) > 400:
+            _built.clear()
+        _built[key] = body
+    return body
+
+
 def _clean(values: list[str] | None) -> list[str]:
     return [v for v in (values or []) if v not in ("", "All")]
 
@@ -166,7 +198,7 @@ Multi = Annotated[list[str], Query()]
 def health():
     s = get_settings()
     return {"ok": True, "version": API_VERSION, "source": s.data_source, "ttl": s.live_ttl,
-            "auth_required": bool(s.passcode)}
+            "auth_required": bool(s.passcode), "assistant": _assistant_mode()}
 
 
 @app.get("/api/status", dependencies=[Depends(require_auth)])
@@ -179,6 +211,9 @@ def status():
 @app.post("/api/refresh", dependencies=[Depends(require_auth)])
 def refresh():
     done = get_store().refresh()
+    if done:
+        with _fetched_lock:
+            _fetched.clear()          # the assistant's copies of the pages too
     return {"refreshed": done, "cooldown": get_settings().refresh_cooldown}
 
 
@@ -248,13 +283,11 @@ def vendor_orders():
     """Vendor visits: how far each supplier visit has got (selected, PO details, order, PO issued, PO sent), what is
     stuck, and which sent-to-vendor suppliers have turned into purchase orders in Easy Trade."""
     store = get_store()
-    ds = store.vendors_dataset()
+    both = store.datasets(["vendors", "po_tracker"])      # both sheets at once
+    ds = both["vendors"]
     d = _need(ds)
-    try:                                   # the PO tracker is optional here: without it the handover is just empty
-        po = store.po_tracker_dataset().data
-    except Exception:
-        po = None
-    return _envelope(vends.vendors_dashboard(d, po), ds)
+    pds = both["po_tracker"]               # the PO tracker is optional here: without it the handover is just empty
+    return _envelope(_memo("vendors", (ds, pds), None, lambda: vends.vendors_dashboard(d, pds.data)), ds)
 
 
 @app.get("/api/po-tracker", dependencies=[Depends(require_auth)])
@@ -267,24 +300,24 @@ def po_tracker(vendor: Multi = [], city: Multi = [], omonth: Multi = [], dmonth:
     f = {"vendor": _clean(vendor), "city": _clean(city), "omonth": _clean(omonth), "dmonth": _clean(dmonth),
          "dept": _clean(dept), "fabric": _clean(fabric), "pattern": _clean(pattern),
          "age": _clean(age), "week": _clean(week)}
-    return _envelope(potr.po_tracker_dashboard(d, f), ds)
+    return _envelope(_memo("po_tracker", (ds,), f, lambda: potr.po_tracker_dashboard(d, f)), ds)
 
 
 @app.get("/api/bills-no-po", dependencies=[Depends(require_auth)])
 def bills_no_po():
-    """Merch: purchase bills that are not linked to a PO (so the team can link them), and how much of the purchase a PO covers."""
+    """Merchandise: purchase bills that are not linked to a PO (so the team can link them), and how much of the purchase a PO covers."""
     ds = get_store().bills_dataset()
     d = _need(ds)
-    return _envelope(bnp.bills_dashboard(d["bills"], pd.DataFrame()), ds)
+    return _envelope(_memo("bills_no_po", (ds,), None, lambda: bnp.bills_dashboard(d["bills"], pd.DataFrame())), ds)
 
 
 @app.get("/api/purchase", dependencies=[Depends(require_auth)])
 def purchase(vendor: Multi = [], city: Multi = [], month: Multi = [], dept: Multi = [], fabric: Multi = [], pattern: Multi = [], mode: str = "total"):
-    """Merch purchase tracker: everything bought, with and without a PO, by vendor, month and mix. mode = total | with | without."""
+    """Merchandise purchase tracker: everything bought, with and without a PO, by vendor, month and mix. mode = total | with | without."""
     ds = get_store().purchase_dataset()
     d = _need(ds)
     f = {"vendor": _clean(vendor), "city": _clean(city), "month": _clean(month), "dept": _clean(dept), "fabric": _clean(fabric), "pattern": _clean(pattern)}
-    return _envelope(purch.purchase_dashboard(d, f, mode), ds)
+    return _envelope(_memo("purchase", (ds,), [f, mode], lambda: purch.purchase_dashboard(d, f, mode)), ds)
 
 
 @app.get("/api/returns", dependencies=[Depends(require_auth)])
@@ -294,9 +327,11 @@ def sales_returns(window: str = DEFAULT_RET_WINDOW, box: str = "", client: str =
         window = DEFAULT_RET_WINDOW
     ds = get_store().returns_dataset(window)
     d = _need(ds)
-    body = rets.returns_dashboard(d, box=box, client=client)
-    body["windows"] = [{"key": k, "label": v[0]} for k, v in RET_WINDOWS.items()]
-    return _envelope(body, ds)
+    def build():
+        body = rets.returns_dashboard(d, box=box, client=client)
+        body["windows"] = [{"key": k, "label": v[0]} for k, v in RET_WINDOWS.items()]
+        return body
+    return _envelope(_memo("returns", (ds,), [window, box, client], build), ds)
 
 
 @app.get("/api/payments", dependencies=[Depends(require_auth)])
@@ -313,7 +348,7 @@ def orders(month: Multi = [], channel: Multi = [], sales_person: Multi = [], sta
     d, ds = _orders()
     f = {"month": _clean(month), "channel": _clean(channel), "sales_person": _clean(sales_person),
          "stage": _clean(stage), "late_only": late_only, "days": max(0, days), "range": range, "order": order}
-    return _envelope(ords.orders_dashboard(d, f), ds)
+    return _envelope(_memo("orders", (ds,), f, lambda: ords.orders_dashboard(d, f)), ds)
 
 
 @app.get("/api/cause/{key}", dependencies=[Depends(require_auth)])
@@ -449,13 +484,15 @@ def nudge_send(body: NudgeBody):
 @app.get("/api/team", dependencies=[Depends(require_auth)])
 def team(month: Multi = [], channel: Multi = []):
     d, ds = _orders()
-    return _envelope(ords.team_dashboard(d, {"month": _clean(month), "channel": _clean(channel)}), ds)
+    f = {"month": _clean(month), "channel": _clean(channel)}
+    return _envelope(_memo("team", (ds,), f, lambda: ords.team_dashboard(d, f)), ds)
 
 
 @app.get("/api/clients", dependencies=[Depends(require_auth)])
 def clients(channel: Multi = [], sales_person: Multi = []):
     d, ds = _orders()
-    return _envelope(ords.clients_dashboard(d, {"channel": _clean(channel), "sales_person": _clean(sales_person)}), ds)
+    f = {"channel": _clean(channel), "sales_person": _clean(sales_person)}
+    return _envelope(_memo("clients", (ds,), f, lambda: ords.clients_dashboard(d, f)), ds)
 
 
 @app.get("/api/alerts", dependencies=[Depends(require_auth)])
@@ -471,6 +508,360 @@ def alerts():
             body["owner"] += f" Payments: {stale} pending payments not followed up for {pays.FOLLOWUP_DAYS}+ days."
         return _envelope(body, ds, pds)
     return _envelope(body, ds)
+
+
+# ------------------------------------------------------------------------------------------------ assistant
+_FETCH_TTL = 30          # seconds; the sheets themselves are re-read at most once a minute (LIVE_TTL)
+_fetched: dict = {}
+_fetched_lock = threading.Lock()
+
+
+def _assistant_fetch(page: str, filters: dict) -> dict:
+    """The assistant reads the dashboard only through the same read-only functions the pages call. A page it built in
+    the last few seconds is reused, so each question does not rebuild all twelve pages."""
+    key = (page, json.dumps(filters, sort_keys=True))
+    now = time.time()
+    with _fetched_lock:
+        hit = _fetched.get(key)
+    if hit and now - hit[0] < _FETCH_TTL:
+        return hit[1]
+    out = _assistant_page(page, filters)
+    with _fetched_lock:
+        if len(_fetched) > 300:
+            _fetched.clear()
+        _fetched[key] = (now, out)
+    return out
+
+
+def _assistant_page(page: str, filters: dict) -> dict:
+    one = {k: (v[0] if v else "") for k, v in filters.items()}
+    if page == "home":
+        return home(**filters)
+    if page == "orders":
+        return orders(**filters)
+    if page == "team":
+        return team(**filters)
+    if page == "clients":
+        return clients(**filters)
+    if page == "payments":
+        return payments(**filters)
+    if page == "po":
+        return po_overview()
+    if page == "enquiries":
+        return enquiries()
+    if page == "returns":
+        return sales_returns(client=one.get("client", ""))
+    if page == "vendors":
+        return vendor_orders()
+    if page == "po_tracker":
+        return po_tracker(**filters)
+    if page == "bills_no_po":
+        return merch.bills_view(bills_no_po())
+    if page == "purchase":
+        return merch.purchase_view(purchase(**filters))
+    raise KeyError(page)
+
+
+@lru_cache(maxsize=1)
+def get_assistant() -> Assistant:
+    # GEMINI_MODE=labels: the older, stricter helper (sees only the question and label names)
+    labels_mode = os.getenv("GEMINI_MODE", "analyst").strip().lower() == "labels"
+    return Assistant(_assistant_fetch, today_month=lambda: MONTHNO_TO_LABEL.get(now_ist().month),
+                     interpreter=GeminiInterpreter.from_env() if labels_mode else None)
+
+
+@lru_cache(maxsize=1)
+def get_datatools() -> DataTools:
+    return DataTools(get_store())
+
+
+@lru_cache(maxsize=1)
+def get_analyst() -> GeminiAnalyst | None:
+    return GeminiAnalyst.from_env(tools=get_datatools())
+
+
+def _assistant_mode() -> str:
+    if get_analyst() is not None:
+        return f"rules + gemini analyst ({get_analyst().model})"
+    if get_assistant().interpreter is not None:
+        return "rules + gemini labels"
+    return "rules"
+
+
+# Chat memory and the answer cache live in this process only: they reset when the API restarts.
+CHAT_MEMORY = ChatMemory()
+ANSWER_CACHE = AnswerCache()
+
+SHEET_PAGES = {"home": ("/", "Today"), "orders": ("/orders", "Orders"), "team": ("/team", "Team"),
+               "clients": ("/clients", "Clients"), "payments": ("/payments", "SO follow-up"),
+               "po": ("/payments", "SO follow-up"), "enquiries": ("/enquiries", "Enquiries"),
+               "returns": ("/returns", "Sales returns"), "vendors": ("/vendors", "Vendor visits"),
+               "po_tracker": ("/po-tracker", "PO tracker"), "bills_no_po": ("/bills-no-po", "Bills without PO"),
+               "purchase": ("/purchase", "Purchase tracker")}
+
+
+class ChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=500)
+    context: dict | None = None
+    session_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
+
+
+class ChatReset(BaseModel):
+    session_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
+
+
+def _analyst_reply(question: str, history: list, emit=None) -> dict | None:
+    analyst = get_analyst()
+    if analyst is None:
+        return None
+    started = time.monotonic()
+    if emit:
+        emit("status", "Reading the dashboard…")
+    try:
+        facts, page = build_facts(get_assistant(), question, MONTHNO_TO_LABEL.get(now_ist().month))
+    except Exception:  # noqa: BLE001 - never break the chat because a sheet is down
+        return None
+    facts_s = time.monotonic() - started
+    if emit:
+        emit("status", "Thinking…")
+    text = analyst.answer(question, facts, history, emit=emit)
+    timing = {"facts_ms": round(facts_s * 1000), "gemini_ms": round((time.monotonic() - started - facts_s) * 1000)}
+    print(f"chat analyst {'ok' if text else 'gave up'} {timing}", flush=True)       # Vercel runtime logs
+    if not text:
+        if emit:
+            emit("reset", "")
+        return None
+    p = SHEET_PAGES.get(page) if page else None
+    return {"answer": text, "page": p[0] if p else None, "page_label": p[1] if p else None, "context": {},
+            "understood": True, "intent": "analysis", "engine": "gemini", "timing": timing}
+
+
+@app.post("/api/chat", dependencies=[Depends(require_auth)])
+def chat(body: ChatIn):
+    """Flo-Wing Assistant: answers a question from the dashboard's own data (read-only).
+
+    Order (fastest first):
+      1. meaning of a word ("GR kya hai")          -> glossary, instant
+      2. the same question asked before            -> answer cache (same data version), instant
+      3. calculations, look-ups of particular rows -> Gemini analyst with exact data tools (when a key is set)
+      4. everything else                           -> the rules; what they can't place goes to the analyst
+    The chat's earlier turns (session_id) are kept in memory so follow-ups work.
+    """
+    return _chat(body)
+
+
+@app.post("/api/chat/stream", dependencies=[Depends(require_auth)])
+def chat_stream(body: ChatIn):
+    """The same answer as /api/chat, sent as it is made: one JSON object per line.
+    {"t": "status", "text"} what is being looked up · {"t": "delta", "text"} words of the answer ·
+    {"t": "reset"} drop the words shown so far · {"t": "done", "reply": {...the /api/chat reply}} (always last)."""
+    events: "queue.Queue[dict | None]" = queue.Queue()
+
+    def run():
+        try:
+            out = _chat(body, emit=lambda kind, text: events.put({"t": kind, "text": text}))
+            events.put({"t": "done", "reply": out})
+        except Exception:  # noqa: BLE001
+            events.put({"t": "done", "reply": {"answer": "Something went wrong on the server. Please try again.",
+                                                "page": None, "page_label": None, "context": {}, "understood": False,
+                                                "intent": "error", "engine": "rules"}})
+        finally:
+            events.put(None)
+
+    threading.Thread(target=run, daemon=True).start()
+
+    def lines():
+        while (ev := events.get()) is not None:
+            yield json.dumps(ev, ensure_ascii=False, default=str) + "\n"
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no",
+                                      "Content-Encoding": "identity"})   # gzip would hold lines back
+
+
+def _chat(body: ChatIn, emit=None) -> dict:
+    history = CHAT_MEMORY.history(body.session_id)
+    out = glossary.answer(body.message)
+    if out is None:
+        out = _quick(body.message)       # greetings and short summaries read one or two sheets, not all eight
+    key = None
+    if out is None and not history:
+        try:
+            key = AnswerCache.key(body.message, body.context, get_datatools().version())
+            out = ANSWER_CACHE.get(key)
+        except Exception:  # noqa: BLE001 - the cache is only a shortcut
+            key = None
+    if out is None:
+        out = _answer(body, history, emit)
+        if key is not None and out.get("understood"):
+            ANSWER_CACHE.put(key, out)
+    CHAT_MEMORY.add(body.session_id, body.message, out.get("answer", ""))
+    _log_question(body.message, out)
+    return out
+
+
+_HELLO = re.compile(r"^\s*(hi|hello|hey|help|madad|menu|what can you do|kya kar sakte ho)\s*[?!.]*\s*$", re.I)
+_ATTENTION = re.compile(r"\b(needs? attention|attention|urgent|alerts?|what should i (check|look at)|who must act|"
+                        r"kya dekhna|kya urgent|aaj ka summary|today'?s summary|summary of (everything|all)|"
+                        r"sab ka summary|status report|kya chal raha|what happened today|aaj kya hua)\b", re.I)
+
+
+def _attention_answer() -> dict | None:
+    data = home()
+    figs = ", ".join(f"{k['label'].lower()} **{fmt_value(k.get('value'), k.get('format'), k.get('unit') or '')}**"
+                     for k in data.get("kpis", []))
+    lines = [f"**Today**: {figs}." if figs else "**Today**"]
+    acts = [a for a in data.get("actions", []) if a.get("tone") in ("bad", "warn")][:8]
+    for a in acts:
+        late = f", {a['late']} late" if a.get("late") else ""
+        lines.append(f"• **{a['who']}** ({a['stage']}{late}): {a.get('what', '')}".rstrip(": "))
+    for n in data.get("notices", [])[:3]:
+        lines.append(f"• ⚠ {n.get('text', '') if isinstance(n, dict) else n}")
+    if len(lines) == 1 and not figs:
+        return None
+    return {"answer": "\n".join(lines), "page": "/", "page_label": "Today", "context": {}, "understood": True,
+            "intent": "overview", "engine": "rules"}
+
+
+_PO_SPLIT = re.compile(r"\b(escalat\w*|l[123]|past (the )?limit|overdue pos?|due soon|on track|not sent|"
+                       r"po (status|buckets?|split))\b", re.I)
+# Purchase side (vendor POs, bills, the PO tracker): never the SO follow-up shortcut
+_MERCH = re.compile(r"\b(vendors?|suppliers?|tracker|purchases?|bills?|delivery|received|merch\w*|easy ?trade)\b", re.I)
+_PIPELINE = re.compile(r"\b(on hold|hold|pipeline|where are (the )?orders|waiting for (mona|po|billing)|"
+                       r"kahan atke|kaha atke|stuck)\b", re.I)
+
+
+def _money(v) -> str:
+    return fmt_value(v, "inr")
+
+
+def _po_split() -> dict:
+    d = po_overview()
+    lines = ["**SO follow-up** (open POs by days since the PO was sent):"]
+    lines += [f"• {b['label']}: **{b['count']}** ({_money(b['amount'])})" for b in d.get("buckets", [])]
+    lv = (d.get("escalation") or {}).get("levels") or []
+    if lv:
+        lines.append("Escalation: " + "; ".join(f"**{x['key']}** {x['count']} ({_money(x['amount'])})" for x in lv) + ".")
+    return {"answer": "\n".join(lines), "page": "/payments", "page_label": "SO follow-up", "context": {},
+            "understood": True, "intent": "summary", "engine": "rules"}
+
+
+def _pipeline() -> dict:
+    d = home()
+    lines = ["**Where orders are waiting:**"]
+    for p in d.get("pipeline", []):
+        late = f", {p['late']} late" if p.get("late") else ""
+        who = f" ({p['owner']})" if p.get("owner") else ""
+        lines.append(f"• {p['label']}{who}: **{p['count']}**{late}")
+    return {"answer": "\n".join(lines), "page": "/", "page_label": "Today", "context": {}, "understood": True,
+            "intent": "summary", "engine": "rules"}
+
+
+def _quick(message: str) -> dict | None:
+    """Greetings, 'what needs attention', the PO split and the order pipeline are answered without parsing."""
+    try:
+        if _PO_SPLIT.search(message) and not _MERCH.search(message) and len(message.split()) <= 10:
+            return _po_split()
+        if _PIPELINE.search(message) and not _MERCH.search(message) and len(message.split()) <= 10:
+            return _pipeline()
+    except Exception:  # noqa: BLE001 - a sheet that can't be read: fall through to the rules
+        pass
+    if _HELLO.match(message):
+        out = get_assistant().answer("what can you do", None)
+        out["answer"] = out["answer"] + "\n\nYou can also ask what any word means, e.g. \"GR kya hai\" or \"what is L3 escalation\"."
+        return out
+    if _ATTENTION.search(message) and len(message.split()) <= 8:
+        try:
+            return _attention_answer()
+        except Exception:  # noqa: BLE001 - fall back to the rules
+            return None
+    return None
+
+
+def _answer(body: ChatIn, history: list, emit=None) -> dict:
+    follow_up = bool(history) and len(body.message.split()) <= 4      # "and late?", "uska total?"
+    if get_analyst() is not None and (wants_analysis(body.message) or follow_up):
+        out = _analyst_reply(body.message, history, emit)
+        if out is not None:
+            return out
+        rules = get_assistant().answer(body.message, body.context)
+        return rules | {"answer": rules.get("answer", "") + _QUICK_NOTE}
+    rules = get_assistant().answer(body.message, body.context)
+    if not rules.get("understood"):
+        return _analyst_reply(body.message, history, emit) or rules
+    return rules
+
+
+_QUICK_NOTE = ("\n\n_The detailed look-up took too long, so this is the quick answer. Ask a narrower question, or open the "
+               "page for the full list._")
+
+
+def _build_defaults():
+    """Reads every sheet, builds the assistant's tables, and builds the slowest pages as they open (no filters)."""
+    try:
+        get_datatools().tables()
+    except Exception:  # noqa: BLE001 - warming up is best effort
+        pass
+    for build in (home, purchase, vendor_orders, po_tracker, bills_no_po, sales_returns, team, orders, po_overview):
+        try:
+            build()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+_last_warm = [0.0]
+_warm_lock = threading.Lock()
+
+
+@app.get("/api/warm")
+def warm():
+    """Keeps the data ready. A free scheduler (e.g. cron-job.org) calls this every 5 minutes: it re-reads the sheets that
+    are getting old, saves them to the shared cache and rebuilds the slow pages, so people rarely wait on Google.
+    No sign-in needed: it returns no data, and runs at most once a minute per server."""
+    with _warm_lock:
+        if time.time() - _last_warm[0] < 60:
+            return {"ok": True, "skipped": "ran less than a minute ago"}
+        _last_warm[0] = time.time()
+    started = time.monotonic()
+    store = get_store()
+    _build_defaults()                  # starts background re-reads of whatever is getting old
+    store.raw.wait_idle(120)           # let them finish, so the next visitor (and the shared copy) gets fresh data
+    _build_defaults()                  # pages for the fresh data
+    if store.raw.shared is not None:
+        store.raw.shared.flush(30)
+    return {"ok": True, "seconds": round(time.monotonic() - started, 1), "shared_cache": store.raw.shared is not None}
+
+
+def _warm_up():
+    """At start: everything a first visitor needs, built before they ask."""
+    _build_defaults()
+    try:
+        get_assistant().answer("open orders", None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+@app.post("/api/chat/reset", dependencies=[Depends(require_auth)])
+def chat_reset(body: ChatReset):
+    """Forget one chat's history (the reset button in the chat window)."""
+    CHAT_MEMORY.clear(body.session_id)
+    return {"ok": True}
+
+
+_CHAT_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "chat_questions.log")
+
+
+def _log_question(question: str, out: dict):
+    """Keeps a local list of questions (not answers or figures) so missed ones can be taught to the assistant.
+    Turn off with CHAT_LOG=off. On Vercel the disk is read-only, so nothing is written there."""
+    if os.getenv("CHAT_LOG", "on").strip().lower() in ("off", "0", "false", "no"):
+        return
+    try:
+        status = "MISSED" if not out.get("understood") else ("GEMINI" if out.get("engine") == "gemini" else "ok")
+        with open(_CHAT_LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"{now_ist():%Y-%m-%d %H:%M}\t{status}\t{question.strip()[:300]}\n")
+    except OSError:
+        pass
 
 
 # ------------------------------------------------------------------------------------------------ static (optional)

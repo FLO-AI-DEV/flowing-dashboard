@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import warnings
+from functools import lru_cache
 from datetime import datetime, timezone
 
 import numpy as np
@@ -94,6 +95,7 @@ def clean_text(s):
 _ISO_RE = re.compile(r"^\s*\d{4}-\d{1,2}-\d{1,2}")
 
 
+@lru_cache(maxsize=200_000)
 def _parse_one_date(v):
     # yyyy-mm-dd is never ambiguous, so it is read that way round first; everything else is dd/mm first.
     order = (False, True) if _ISO_RE.match(str(v)) else (True, False)
@@ -120,7 +122,10 @@ def parse_dates(s):
     if rest.any():
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            out.loc[rest] = pd.to_datetime(text[rest].apply(_parse_one_date), errors="coerce")
+            # Each different text once (a date repeats on many rows; one to_datetime call costs ~1 ms).
+            uniq = text[rest].unique()
+            parsed = dict(zip(uniq, (_parse_one_date(v) for v in uniq)))
+            out.loc[rest] = pd.to_datetime(text[rest].map(parsed), errors="coerce")
     return out
 
 
