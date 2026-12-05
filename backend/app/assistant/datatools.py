@@ -42,8 +42,12 @@ TABLES = {
                     "a PO exists for it, days since entry"),
     "purchases": ("purchase", "one purchase bill line since 1 Oct (Easy Trade): vendor, design, pcs, amount, department, "
                   "fabric, cut, with PO / PO exists not linked / without PO"),
+    "inventory": ("inventory", "one design in Easy Trade stock this financial year (opening stock on 1 April + purchases): "
+                  "vendor, outfit, fabric, colour, price band, pcs in stock and their value at purchase rate, bought / "
+                  "sold / sold %, sold in the last 30 and 90 days, selling speed per month, days since the last sale, "
+                  "pcs sent back to the vendor and returned by shops"),
 }
-MONEY = {"amount", "part_paid", "order_value", "pending_value", "rate", "billed_rate"}
+MONEY = {"amount", "part_paid", "order_value", "pending_value", "rate", "billed_rate", "stock_value"}
 
 OPS = ("not contains", "contains", "starts with", ">=", "<=", "!=", "=", ">", "<", " in ")
 FILTER = re.compile(r"^\s*(.+?)\s*(not contains|contains|starts with|>=|<=|!=|==|=|>|<|\bin\b|\bis\b)\s*(.*?)\s*$", re.I)
@@ -117,8 +121,9 @@ class ToolError(Exception):
 class DataTools:
     """Built once per data version; every method is read-only."""
 
-    def __init__(self, store):
+    def __init__(self, store, extra: dict | None = None):
         self.store = store
+        self.extra = extra or {}          # more datasets by name (the inventory, read from Easy Trade, not a sheet)
         self._lock = threading.Lock()
         self._cache: tuple[str, dict] | None = None
         self._pool = ThreadPoolExecutor(max_workers=8)
@@ -131,7 +136,14 @@ class DataTools:
                  "vendors": self.store.vendors_dataset, "po_tracker": self.store.po_tracker_dataset,
                  "bills_no_po": self.store.bills_dataset, "purchase": self.store.purchase_dataset}
         futures = {k: self._pool.submit(f) for k, f in loads.items()}
-        return {k: f.result() for k, f in futures.items()}
+        extra = {k: self._pool.submit(f) for k, f in self.extra.items()}
+        out = {k: f.result() for k, f in futures.items()}
+        for k, f in extra.items():
+            try:
+                out[k] = f.result()
+            except Exception:  # noqa: BLE001 - Easy Trade down or not set up: the sheets' tables still work
+                continue
+        return out
 
     def all_tabs(self, kind) -> list[str]:
         return [t for t, _ in self.store.tabs(SHEET_REGISTRY[kind]["id"])]
@@ -477,6 +489,7 @@ def build_tables(ds: dict) -> dict[str, pd.DataFrame]:
             "reason_group": _txt(x["reason_group"]), "needs_call": x["needs_call"], "outside_90_day_policy": x["over_policy"],
             "barcode": _txt(x["barcode"]), "color": _txt(x["color"])}).reset_index(drop=True)
     _merch_tables(ds, out)
+    _inventory_table(ds, out)
     return out
 
 
@@ -523,3 +536,20 @@ def _merch_tables(ds: dict, out: dict):
             "item": _txt(u["item"]), "department": _txt(u["dept"]), "fabric": _txt(u["fabric"]), "pattern": _txt(u["pattern"]),
             "pcs": u["qty"], "rate": u["rate"], "amount": u["amount"],
             "po_status": u["kind"].map({"with": "with PO", "link": "PO exists, not linked", "no": "without PO"})}).reset_index(drop=True)
+
+
+def _inventory_table(ds: dict, out: dict):
+    """Stock: one row per design that moved this year, the same parsed rows the Inventory report uses."""
+    d = _data(ds, "inventory", "designs")
+    if d is None:
+        return
+    out["inventory"] = pd.DataFrame({
+        "design": _txt(d["code"]), "vendor_design_no": _txt(d["desc"]), "product": _txt(d["product"]),
+        "outfit": _txt(d["outfit"]), "department": _txt(d["dept_name"]), "fabric": _txt(d["fabric"]),
+        "colour": _txt(d["colour"]), "colour_group": _txt(d["colour_group"]), "vendor": _txt(d["vendor"]),
+        "price_band": _txt(d["band"]), "rate": d["rate"], "in_stock_pcs": d["left"], "stock_value": d["value"],
+        "bought_pcs": d["bought"], "sent_back_to_vendor_pcs": d["pr"], "sold_pcs": d["sold"], "sold_pct": d["sold_pct"],
+        "sold_last_30_days": d["s30"], "sold_last_90_days": d["s90"], "speed_pcs_per_month": d["speed"].round(1),
+        "returned_by_shops_pcs": d["sr"], "shops": d["shops"], "days_since_last_sale": d["idle"],
+        "days_since_first_arrival": d["age"], "first_arrival": d["first_in"], "last_arrival": d["last_in"],
+        "stock_age": _txt(d["age_bucket"])}).reset_index(drop=True)

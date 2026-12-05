@@ -71,3 +71,46 @@ def purchase_view(d: dict) -> dict:
                                                for m in mix]), sort=False, title=f"Purchase by {label.lower()}",
                                  fmt={label: "text", "Purchase": "inr", "Share %": "pct"}) if mix else table(None)
     return d | out
+
+
+def _cards(cards: list[dict], cols: dict[str, str], n: int, title: str, fmt: dict) -> dict:
+    rows = [{label: c.get(key) for key, label in cols.items()} for c in cards[:n]]
+    return table(pd.DataFrame(rows), sort=False, title=title, fmt=fmt) if rows else table(None)
+
+
+def inventory_view(d: dict) -> dict:
+    """Inventory report (Easy Trade stock): the page draws photo cards; the assistant gets the same figures as KPIs
+    and short tables (repeat, stuck, returns) plus the page's own mix and vendor tables."""
+    ops, mg = d.get("ops") or {}, d.get("mgmt") or {}
+    so = mg.get("stuck_options") or {}
+    kpis = list(ops.get("kpis") or []) + list(mg.get("kpis") or []) + [
+        kpi("Repeat top-up (pcs)", mg.get("repeat_topup", 0), unit="pcs",
+            hint=f"about two months of selling for the {mg.get('repeat_count', 0)} designs to repeat", id="repeat_topup"),
+        kpi("Stuck designs", mg.get("stuck_count", 0),
+            hint=f"10+ pcs left and no sale for {so.get('idle', 60)}+ days; {int(mg.get('stuck_pcs', 0)):,} pcs", id="stuck_count"),
+        kpi("Stuck pieces", mg.get("stuck_pcs", 0), unit="pcs", id="stuck_pcs"),
+        kpi("Designs with high shop returns", mg.get("returns_count", 0), hint="10+ bought and 20%+ came back", id="returns_count"),
+    ]
+    card = {"code": "Design", "vendor": "Vendor", "outfit": "Outfit", "rate": "Rate"}
+    money = {"Design": "text", "Vendor": "text", "Outfit": "text", "Rate": "inr", "Stock value": "inr", "Last arrival": "text",
+             "Sold %": "pct", "Back %": "pct", "Speed /mo": "dec"}
+    out = {
+        "options": d.get("options") or {},
+        "kpis": kpis,
+        "highlights": [h.get("text", "") for h in (mg.get("highlights") or []) + (ops.get("highlights") or [])],
+        "repeat": _cards(mg.get("repeat") or [], card | {"sold": "Sold", "sold_pct": "Sold %", "speed": "Speed /mo",
+                                                         "stock": "In stock", "topup": "Top up pcs"},
+                         15, "Fast movers to repeat (fastest first)", money),
+        "stuck": _cards(mg.get("stuck") or [], card | {"stock": "In stock", "value": "Stock value", "idle": "Days without a sale",
+                                                       "last_in": "Last arrival"},
+                        15, f"Stuck stock (no sale for {so.get('idle', 60)}+ days, biggest value first)", money),
+        "returns": _cards(mg.get("returns") or [], card | {"bought": "Bought", "back_pct": "Back %", "stock": "In stock"},
+                          10, "Designs shops send back most", money),
+        "biggest": _cards(ops.get("biggest") or [], card | {"stock": "In stock", "value": "Stock value", "sold_pct": "Sold %"},
+                          10, "Biggest stock holdings", money),
+        "by_vendor": mg.get("vendors") or table(None),
+        "stock_by_outfit": ops.get("stock_table") or table(None),
+    }
+    for key, t in (mg.get("mix") or {}).items():
+        out[f"mix_{key}"] = t
+    return out

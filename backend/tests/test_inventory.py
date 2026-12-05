@@ -261,6 +261,18 @@ def test_feed_keeps_the_last_good_copy_when_a_refresh_fails(configured):
     assert again.raw == good.raw and again.stale and again.error
 
 
+def test_new_server_serves_the_older_redis_copy_when_easy_trade_is_down(configured):
+    fake = FakeUpstash()
+    shared = SharedCache("https://u.example", "t", session=fake)
+    shared.put(SNAP_KEY, time.time() - 10 * 3600, snapshot(), keep=3 * 24 * 3600)    # last good read, 10 h ago
+    shared.flush()
+    feed = InventoryFeed(shared=SharedCache("https://u.example", "t", session=fake),
+                         client_factory=lambda: FakeClient(fail=True), snapshot_file="")
+    snap = feed.get()
+    assert snap.raw is not None and snap.stale and "could not be reached" in snap.error
+    assert feed.get().raw is not None                          # during the back-off too
+
+
 def test_feed_without_settings_uses_a_saved_file(tmp_path, monkeypatch):
     monkeypatch.delenv("ETRADE_MCP_TOKEN", raising=False)
     f = tmp_path / "snap.json"
@@ -320,3 +332,100 @@ def test_mcp_client_reports_a_refused_token():
     http.post = lambda *a, **k: type("R", (), {"status_code": 401, "headers": {}, "text": ""})()
     with pytest.raises(EasyTradeError, match="token"):
         EasyTradeMCP("https://x", "bad", session=http).query("SELECT 1")
+
+
+# ---------------------------------------------------------------------------------------------- chatbot
+def _page(data, **kw):
+    from app.assistant import merch
+    return merch.inventory_view(inv.inventory_dashboard(data, kw, inv.stuck_options(None, None, None), photo))
+
+
+def test_chatbot_view_has_the_page_figures_and_tables(data):
+    from app.assistant.engine import kpi_list, table_list
+    v = _page(data)
+    labels = {k["label"] for k in kpi_list(v)}
+    assert {"Pieces in stock", "Stock value", "Designs to repeat", "Stuck stock", "Stuck designs"} <= labels
+    tables = dict(table_list(v))
+    assert {"repeat", "stuck", "returns", "by_vendor", "mix_outfit"} <= set(tables)
+    assert tables["repeat"]["rows"][0][0] == "FW371- 371001-BEIGE"
+    assert "options" in v and v["options"]["vendor"]
+
+
+def _ask(data, q):
+    from app.assistant import stock
+
+    def fetch(f, idle):
+        so = inv.stuck_options(idle, None, None)
+        return inv.inventory_dashboard(data, {k: v for k, v in f.items() if v}, so, photo)
+    return stock.answer(q, fetch)
+
+
+def test_chatbot_stock_totals_give_pieces_and_value(data):
+    total = int(data["designs"]["left"].sum())
+    for q in ("how much stock do we have", "kitna stock hai", "total stock"):
+        r = _ask(data, q)
+        assert r["understood"] and r["page"] == "/inventory"
+        assert f"**{total} pcs**" in r["answer"] and "₹" in r["answer"], (q, r["answer"])
+
+
+def test_chatbot_stock_applies_vendor_outfit_and_days(data):
+    r = _ask(data, "stuck stock of navya")
+    assert "Navya Sangam Kriti (Kolkata)" in r["answer"] and "vendor=Navya" in r["page"]
+    navya_stuck = data["designs"][(data["designs"]["vendor"].str.contains("Navya")) & (data["designs"]["left"] >= 10)
+                                  & (data["designs"]["idle"] >= 60)]
+    assert f"**{len(navya_stuck)} designs**" in r["answer"]
+    r = _ask(data, "cordset ka stock")
+    assert "(Co-ord set)" in r["answer"] and "**15 pcs**" in r["answer"]
+    r = _ask(data, "dead stock 90 days")
+    assert "90+ days" in r["answer"] and r["page"].endswith("idle=90")
+
+
+def test_chatbot_repeat_and_breakdowns(data):
+    r = _ask(data, "fast movers")
+    assert "designs to repeat" in r["answer"] and "FW371- 371001-BEIGE" in r["answer"] and "top up" in r["answer"]
+    r = _ask(data, "stock vendor wise")
+    assert "value at purchase rate" in r["answer"] and "pcs" not in r["answer"].splitlines()[1]
+    r = _ask(data, "stock outfit wise")
+    assert "(pieces" in r["answer"]
+
+
+def test_chatbot_says_when_stock_is_old_or_missing(data, monkeypatch):
+    from app import main
+    from app.assistant import stock
+    body = inv.inventory_dashboard(data, {}, inv.stuck_options(None, None, None), photo)
+    body["meta"] = {"stale": True, "synced_at": "2026-12-05T04:30:00+00:00"}
+    r = stock.answer("kitna stock hai", lambda f, idle: body)
+    assert "last copy, read 5 Dec, 10:00 AM" in r["answer"]
+
+    def down(*a, **k):
+        raise RuntimeError("Easy Trade could not be reached")
+    monkeypatch.setattr(main, "inventory", down)
+    r = main._quick("navya ka stuck stock batao")
+    assert "can't read the stock" in r["answer"] and "orders" not in r["answer"].lower()
+
+
+def test_chatbot_leaves_order_questions_alone():
+    from app.assistant import stock
+    for q in ("what is stuck", "how many orders are stuck", "total purchase", "late orders", "pending payments"):
+        assert not stock.wants(q), q
+
+
+def test_chatbot_data_tools_query_stock_per_design(data):
+    from types import SimpleNamespace
+    from app.assistant.datatools import DataTools
+
+    class Store:                       # sheets not loaded: only the inventory feeds the tables
+        def __getattr__(self, name):
+            return lambda *a, **k: SimpleNamespace(data=None, version="0")
+
+    ok = DataTools(Store(), extra={"inventory": lambda: SimpleNamespace(data=data, version="v1")})
+    t = ok.tables()
+    assert set(t) == {"inventory"} and len(t["inventory"]) == len(data["designs"])
+    res = ok.query("inventory", filters=["vendor contains navya"], metrics=["sum in_stock_pcs"])
+    assert res["result"]["sum_in_stock_pcs"] == int(data["designs"].loc[data["designs"]["vendor"].str.contains("Navya"), "left"].sum())
+    assert "inventory (" in ok.catalog()
+
+    def down():
+        raise RuntimeError("Easy Trade is down")
+    broken = DataTools(Store(), extra={"inventory": down})
+    assert "inventory" not in broken.tables()          # the sheets' tables still work

@@ -113,6 +113,14 @@ class InventoryFeed:
             return None
         return self._adopt(raw, t, "easytrade")
 
+    def _older_shared(self, why: str) -> Snapshot | None:
+        """Nothing in memory and Easy Trade can't be read now: serve the last copy in Redis (kept 3 days), marked old."""
+        got = self._from_shared(newer_than=0)
+        if got is not None:
+            with self._state:
+                got.stale, got.error = True, why
+        return got
+
     def _from_file(self) -> Snapshot | None:
         if not self._file or not os.path.isfile(self._file):
             return None
@@ -166,10 +174,12 @@ class InventoryFeed:
                                               "and ETRADE_MCP_TOKEN to the server's settings.")
                 return self._snap
             if time.time() < self._next_try:
-                return have
+                return have if have is not None and have.raw is not None else (self._older_shared(
+                    "Easy Trade could not be read just now; showing the last copy.") or have)
             if self.shared is not None and not self.shared.claim(SNAP_KEY, 180):
                 self._next_try = time.time() + 20     # another server is reading Easy Trade; its copy lands in Redis
-                return have
+                return have if have is not None and have.raw is not None else (self._older_shared(
+                    "Easy Trade is being read; showing the last copy.") or have)
             started = time.time()
             try:
                 raw = self.fetch()
@@ -180,8 +190,12 @@ class InventoryFeed:
                 with self._state:
                     if self._snap is not None and self._snap.raw is not None:
                         self._snap.error, self._snap.stale = msg, True
-                    else:
-                        self._snap = Snapshot(None, None, "", error=msg)
+                        return self._snap
+                older = self._older_shared(msg)
+                if older is not None:
+                    return older
+                with self._state:
+                    self._snap = Snapshot(None, None, "", error=msg)
                     return self._snap
             snap = self._adopt(raw, started, "easytrade")
             if self.shared is not None:

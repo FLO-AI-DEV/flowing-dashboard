@@ -39,7 +39,7 @@ API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateC
 STREAM_API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
 DEFAULT_MODEL = "gemini-flash-lite-latest"
 FACT_PAGES = ["home", "orders", "payments", "po", "enquiries", "returns", "team", "clients",
-              "vendors", "po_tracker", "bills_no_po", "purchase"]
+              "vendors", "po_tracker", "bills_no_po", "purchase", "inventory"]
 MAX_FACTS = 4000          # characters of page figures per question (details come from the tools)
 THINKING = ({"thinkingBudget": 0}, {"thinkingLevel": "minimal"})   # Gemini 2.5 way, Gemini 3 way; then none
 MAX_ROUNDS = 3            # look-up rounds; the round after that must answer (each round is a full Gemini call)
@@ -75,7 +75,9 @@ Answer ONLY from FACTS, tool results (read live from the company's Google Sheets
   follow-ups, escalation), Sales returns (GR, QC pass / fail), Team (sales people, step owners), Clients.
   Merchandise (purchase side, from Easy Trade): Vendor visits (suppliers contacted, selected, PO sent), PO tracker (vendor POs:
   ordered / received / pending pcs, past delivery date), Bills without PO (bills to link to a PO), Purchase tracker
-  (everything bought since 1 Oct, with / without PO). A vendor PO is an order to a supplier; the PO on SO follow-up is
+  (everything bought since 1 Oct, with / without PO), Inventory report (live stock from Easy Trade: in stock,
+  what to repeat, what is stuck, sold % by outfit / fabric / price / colour / vendor; table "inventory", one row per
+  design: use it for any stock question about a vendor, outfit, fabric, design or price). A vendor PO is an order to a supplier; the PO on SO follow-up is
   the client's payment request: never mix them up. Purchases are in pcs and rupees."""
 
 TOOLS = [{"functionDeclarations": [

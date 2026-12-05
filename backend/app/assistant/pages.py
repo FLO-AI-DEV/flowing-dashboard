@@ -78,6 +78,16 @@ PAGES: dict[str, Page] = {p.key: p for p in [
          "Everything bought since 1 Oct from the Easy Trade purchase bills: total purchase, how much had a PO, a PO "
          "that was not linked, or no PO; by vendor, month, department, fabric, cut and city.",
          {"vendor": "vendor", "month": "month"}, 12),
+    Page("inventory", "Inventory report", "/inventory", ("inventory", "inventory report", "stock", "live stock", "stock in hand",
+                                                         "stuck stock", "dead stock", "slow moving", "slow movers", "fast moving",
+                                                         "fast movers", "fast selling", "designs to repeat", "what to repeat",
+                                                         "reorder", "re-order", "repeat order", "godown", "maal", "ageing"),
+         "Live stock from Easy Trade (this financial year, opening stock counted from 1 April): pieces and value in "
+         "stock, sold in the last 30 days, days of cover, stock older than 90 days; what to repeat (fast movers that "
+         "are selling out, with a top-up quantity), what is stuck (10+ pcs and no sale for 60+ days), designs shops "
+         "send back, and how stock sells by outfit (cordset, 3 pc suit, kurti...), fabric, price band, colour, "
+         "department and vendor. It has a vendor filter and a Download report button (PDF).",
+         {"vendor": "vendor"}, 13),
 ]}
 
 # Option lists in the API -> entity type. Other option lists are not used as names.
@@ -122,7 +132,7 @@ FEATURES = [
      "device."),
     ({"sidebar", "menu", "collapse", "navigation", "nav"},
      "Pages are in the sidebar on the left: Today, Orders, Enquiries, SO follow-up, Sales returns, Team and "
-     "Clients under CRM, and Vendor visits, PO tracker, Bills without PO and Purchase tracker under Merchandise. On a "
+     "Clients under CRM, and Vendor visits, PO tracker, Bills without PO, Purchase tracker and Inventory report under Merchandise. On a "
      "phone, open it with the ☰ menu button."),
     ({"whatsapp", "nudge", "nudges", "send", "remind", "reminder"},
      "The **Send** buttons add a WhatsApp reminder for the right people to the nudges sheet, and Iris sends it from "
@@ -138,5 +148,5 @@ FEATURES = [
 HELP = ("I answer questions about the numbers and pages of this dashboard, in English or Hinglish. Ask about "
         "orders (today, this month, open, late, on hold), who must act, a sales person, client, channel or month, "
         "pending payments and SO follow-up, customer enquiries and sales returns, and on the purchase side vendor "
-        "visits, vendor POs (ordered, received, pending, late), bills without a PO and total purchase. Add “in one word” for just the "
+        "visits, vendor POs (ordered, received, pending, late), bills without a PO, total purchase, and stock: what is in stock, what to repeat and what is stuck. Add “in one word” for just the "
         "number, or “in detail” for a breakdown.")

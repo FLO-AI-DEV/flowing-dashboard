@@ -35,6 +35,7 @@ from .assistant import glossary
 from .assistant import merch
 from .assistant.analyst import GeminiAnalyst, build_facts, wants_analysis
 from .assistant.datatools import DataTools
+from .assistant import stock
 from .assistant.gemini import GeminiInterpreter
 from .assistant.memory import AnswerCache, ChatMemory
 from .assistant.fmt import value as fmt_value
@@ -689,6 +690,8 @@ def _assistant_page(page: str, filters: dict) -> dict:
         return merch.bills_view(bills_no_po())
     if page == "purchase":
         return merch.purchase_view(purchase(**filters))
+    if page == "inventory":
+        return merch.inventory_view(inventory(vendor=filters.get("vendor") or []))
     raise KeyError(page)
 
 
@@ -702,7 +705,7 @@ def get_assistant() -> Assistant:
 
 @lru_cache(maxsize=1)
 def get_datatools() -> DataTools:
-    return DataTools(get_store())
+    return DataTools(get_store(), extra={"inventory": lambda: _inventory_data()[1]})
 
 
 @lru_cache(maxsize=1)
@@ -727,7 +730,7 @@ SHEET_PAGES = {"home": ("/", "Today"), "orders": ("/orders", "Orders"), "team": 
                "po": ("/payments", "SO follow-up"), "enquiries": ("/enquiries", "Enquiries"),
                "returns": ("/returns", "Sales returns"), "vendors": ("/vendors", "Vendor visits"),
                "po_tracker": ("/po-tracker", "PO tracker"), "bills_no_po": ("/bills-no-po", "Bills without PO"),
-               "purchase": ("/purchase", "Purchase tracker")}
+               "purchase": ("/purchase", "Purchase tracker"), "inventory": ("/inventory", "Inventory report")}
 
 
 class ChatIn(BaseModel):
@@ -887,8 +890,24 @@ def _pipeline() -> dict:
             "intent": "summary", "engine": "rules"}
 
 
+_DEEP = re.compile(r"\b(why|kyun|kyon|explain|compare|comparison|vs|versus|difference|ratio|insights?|analy\w*|"
+                   r"calculate|per piece|average)\b|%", re.I)
+
+
+def _stock_fetch(f: dict, idle: int | None) -> dict:
+    return inventory(vendor=f.get("vendor") or [], outfit=f.get("outfit") or [], fabric=f.get("fabric") or [],
+                     idle=str(idle or ""))
+
+
 def _quick(message: str) -> dict | None:
-    """Greetings, 'what needs attention', the PO split and the order pipeline are answered without parsing."""
+    """Greetings, stock questions, 'what needs attention', the PO split and the order pipeline: answered without parsing."""
+    if stock.wants(message) and not (_DEEP.search(message) and get_analyst() is not None):
+        try:
+            out = stock.answer(message, _stock_fetch)
+            if out is not None:
+                return out
+        except Exception:  # noqa: BLE001 - Easy Trade down and no saved copy: say so, never answer from orders
+            return stock.unavailable()
     try:
         if _PO_SPLIT.search(message) and not _MERCH.search(message) and len(message.split()) <= 10:
             return _po_split()
