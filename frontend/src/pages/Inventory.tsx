@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { download, apiUrl } from "../api/client";
 import { useDashboard } from "../api/hooks";
 import { INVENTORY_KEYS, inventoryParams } from "../api/inventory";
-import type { Highlight, InvCard, InvFamily, InventoryData, InvMgmt, InvOps, Notice, SeriesChart } from "../api/types";
+import type { Highlight, InvCard, InvFamily, InventoryData, InvMgmt, InvMonth, InvOps, Notice, SeriesChart } from "../api/types";
 import { DataNotes } from "../components/Briefing";
 import { Bars } from "../components/charts/Bars";
 import { HBars } from "../components/charts/HBars";
@@ -171,6 +171,31 @@ function DesignRows({ rows, cols, onOpen, max = 20, name }: { rows: InvCard[]; c
         </button>
       )}
     </>
+  );
+}
+
+/** The month-wise report: shown only when a month is picked in the filter bar. */
+function MonthReport({ m }: { m: InvMonth }) {
+  return (
+    <Panel title={`Month report: ${m.label}`} sub="What was bought, sold and returned in the month, from Easy Trade's month totals. The vendor, outfit and range filters narrow it.">
+      {m.empty ? (
+        <Empty>Nothing was bought or sold in this month for the filters picked.</Empty>
+      ) : (
+        <>
+          <KpiStrip kpis={m.kpis} />
+          <div className="rt-grid inv-gap">
+            <div>
+              <div className="inv-sub">By vendor</div>
+              <DataTable table={m.by_vendor} name="flo-wing-inventory-month-vendors" maxRows={15} titleCaseFirst={false} />
+            </div>
+            <div>
+              <div className="inv-sub">By outfit</div>
+              <DataTable table={m.by_outfit} name="flo-wing-inventory-month-outfits" maxRows={15} titleCaseFirst={false} />
+            </div>
+          </div>
+        </>
+      )}
+    </Panel>
   );
 }
 
@@ -458,7 +483,7 @@ export default function Inventory() {
       setBusy(false);
     }
   };
-  const filterCount = ["vendor", "outfit", "fabric", "dept", "band"].reduce((n, k) => n + (values[k]?.length ? 1 : 0), 0);
+  const filterCount = ["vendor", "outfit", "fabric", "dept", "band", "month"].reduce((n, k) => n + (values[k]?.length ? 1 : 0), 0);
   return (
     <div className="page inv-page">
       <PageState q={q}>
@@ -495,6 +520,7 @@ export default function Inventory() {
             <span id="inv-report-hint" hidden>A PDF of what to buy and what to skip, for the filters picked here.</span>
             {err && <p className="inv-err" role="alert">{err}</p>}
             <FilterBar active={filterCount} onReset={() => { reset(); }}>
+              <MultiSelect label="Month" options={d.options.month ?? []} value={values.month} onChange={(v) => set("month", v)} pretty={asIs} />
               <MultiSelect label="Vendor" options={d.options.vendor ?? []} value={values.vendor} onChange={(v) => set("vendor", v)} pretty={asIs} />
               <MultiSelect label="Outfit" options={d.options.outfit ?? []} value={values.outfit} onChange={(v) => set("outfit", v)} pretty={asIs} />
               <MultiSelect label="Fabric" options={d.options.fabric ?? []} value={values.fabric} onChange={(v) => set("fabric", v)} pretty={asIs} />
@@ -509,6 +535,7 @@ export default function Inventory() {
                 {active > filterCount && view === "ops" && " The stuck period you picked applies on Management."}
               </p>
             )}
+            {d.month && <MonthReport m={d.month} />}
             {view === "ops" ? (
               <Operations d={d.ops} notices={d.notices} toggle={toggle} values={values} fabricKnown={d.loaded?.fabric_known_pct ?? 0} />
             ) : (

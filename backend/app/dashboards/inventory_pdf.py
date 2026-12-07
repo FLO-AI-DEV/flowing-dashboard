@@ -156,7 +156,7 @@ def scope_name(filters: dict) -> str:
         name = f"{len(vend)} vendors"
     else:
         name = "All vendors"
-    extra = [", ".join(filters[k]) for k in ("outfit", "fabric", "dept", "band") if filters.get(k)]
+    extra = [", ".join(filters[k]) for k in ("month", "outfit", "fabric", "dept", "band") if filters.get(k)]
     return name + (f" ({'; '.join(extra)})" if extra else "")
 
 

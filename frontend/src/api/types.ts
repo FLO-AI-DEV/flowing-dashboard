@@ -645,8 +645,17 @@ export interface InvMgmt {
   trend: SeriesChart;
 }
 
+export interface InvMonth {
+  label: string;
+  kpis: Kpi[];
+  by_vendor: TableData;
+  by_outfit: TableData;
+  empty: boolean;
+}
+
 export interface InventoryData extends Envelope {
   title: string;
+  month: InvMonth | null;
   loaded: { designs: number; shown: number; in_stock: number; fabric_known_pct: number; as_of: string } | null;
   options: Options;
   notices: Notice[];

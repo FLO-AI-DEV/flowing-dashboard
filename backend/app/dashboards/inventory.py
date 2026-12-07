@@ -270,11 +270,14 @@ def parse_snapshot(snap: dict, fabrics: dict | None = None, today=None) -> dict:
     d["value"] = (d["left"] * d["rate"]).round(0)
     d["band"] = d["rate"].map(_band)
     d["age_bucket"] = d["age"].map(_bucket)
+    d["first_m"] = d["first_in"].dt.strftime("%b %Y")
+    d["last_m"] = d["last_in"].dt.strftime("%b %Y")
 
     m = pd.DataFrame(_packed(snap.get("months", ""), len(MONTH_FIELDS)), columns=MONTH_FIELDS)
     for c in MONTH_FIELDS[1:]:
         m[c] = pd.to_numeric(m[c], errors="coerce").fillna(0)
     if not m.empty:
+        m["month"] = m["ym"].map(_month_name)
         m["vendor"] = m["sup"].astype(int).map(vend).fillna("Unknown vendor")
         m["outfit"] = m["prod"].astype(int).map(prods).fillna("").map(outfit_of)
         mn = m["dept"].astype(int).map(depts).fillna("")
@@ -283,11 +286,32 @@ def parse_snapshot(snap: dict, fabrics: dict | None = None, today=None) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ helpers
-def options(d: pd.DataFrame) -> dict:
+def _month_name(ym: str) -> str:
+    """"202611" -> "Nov 2026" (the month names the filter shows and the page sends back)."""
+    try:
+        return pd.Timestamp(f"{str(ym)[:4]}-{str(ym)[4:6]}-01").strftime("%b %Y")
+    except (ValueError, TypeError):
+        return str(ym)
+
+
+def month_options(d: pd.DataFrame, m: pd.DataFrame | None = None) -> list[str]:
+    """Every month the year has data for, oldest first (from the month totals, plus the months designs came in)."""
+    seen = {}
+    if m is not None and not m.empty:
+        for ym in m["ym"]:
+            seen[str(ym)] = _month_name(ym)
+    for col in ("first_m", "last_m"):
+        for name in d[col].dropna().unique():
+            seen.setdefault(pd.Timestamp(f"1 {name}").strftime("%Y%m"), name)
+    return [seen[k] for k in sorted(seen)]
+
+
+def options(d: pd.DataFrame, m: pd.DataFrame | None = None) -> dict:
     out = {}
     for key, col, _label in FILTERS:
         vals = set(d[col].dropna().astype(str)) - {""}
         out[key] = [v for v in BAND_ORDER if v in vals] if key == "band" else sorted(vals, key=str.lower)
+    out["month"] = month_options(d, m)
     return out
 
 
@@ -296,6 +320,10 @@ def apply_filters(d: pd.DataFrame, f: dict) -> pd.DataFrame:
         want = [v for v in (f or {}).get(key, []) if v]
         if want:
             d = d[d[col].isin(want)]
+    # a month keeps the designs that came in during it (their first lot or their latest lot)
+    months = [v for v in (f or {}).get("month", []) if v]
+    if months:
+        d = d[d["first_m"].isin(months) | d["last_m"].isin(months)]
     return d
 
 
@@ -373,16 +401,55 @@ def _months_view(m: pd.DataFrame, f: dict) -> tuple[dict, dict, bool]:
     so those two filters do not narrow it (said under the chart)."""
     if m is None or m.empty:
         return _chart([], {}), _chart([], {}), False
-    for key, col in (("vendor", "vendor"), ("outfit", "outfit"), ("dept", "dept_name")):
+    for key, col in (("vendor", "vendor"), ("outfit", "outfit"), ("dept", "dept_name"), ("month", "month")):
         want = [v for v in (f or {}).get(key, []) if v]
         if want:
             m = m[m[col].isin(want)]
+    if m.empty:
+        return _chart([], {}), _chart([], {}), False
     g = m.groupby("ym")[["sl", "sr", "pu", "slv", "puv"]].sum().sort_index()
     cats = [_month_label(i) for i in g.index]
     pcs = _chart(cats, {"Bought": g["pu"].values, "Sold": (g["sl"] - g["sr"]).clip(lower=0).values})
     val = _chart(cats, {"Bought (Rs)": g["puv"].values, "Sold (Rs)": g["slv"].values})
     partial = bool((f or {}).get("fabric") or (f or {}).get("band"))
     return pcs, val, partial
+
+
+def month_report(m: pd.DataFrame, f: dict) -> dict | None:
+    """The month-wise report: what was bought, sold and returned in the picked month(s), and by whom. Only built when a
+    month is picked. Easy Trade's month totals carry vendor, outfit and range, so those three filters narrow it; fabric
+    and price band do not."""
+    months = [v for v in (f or {}).get("month", []) if v]
+    if not months or m is None or m.empty:
+        return None
+    for key, col in (("vendor", "vendor"), ("outfit", "outfit"), ("dept", "dept_name")):
+        want = [v for v in (f or {}).get(key, []) if v]
+        if want:
+            m = m[m[col].isin(want)]
+    m = m[m["month"].isin(months)]
+    label = ", ".join(sorted(months, key=lambda x: pd.Timestamp(f"1 {x}")))
+    if m.empty:
+        return {"label": label, "kpis": [], "by_vendor": table(pd.DataFrame()), "by_outfit": table(pd.DataFrame()),
+                "empty": True}
+    bought, bought_v = float(m["pu"].sum()), float(m["puv"].sum())
+    sold = float((m["sl"] - m["sr"]).sum())
+    sold_v, ret = float(m["slv"].sum()), float(m["sr"].sum())
+    kp = [
+        kpi("Bought", bought, unit="pcs", hint=f"{_lakh(bought_v)} at purchase rate", id="m_bought"),
+        kpi("Sold (net of returns)", sold, unit="pcs", hint=f"{_lakh(sold_v)} sales value", id="m_sold"),
+        kpi("Returned by shops", ret, unit="pcs", hint=f"{ret / float(m['sl'].sum()) * 100:.0f}% of pieces sold" if float(m["sl"].sum()) else None, id="m_ret"),
+        kpi("Sold vs bought", round(sold / bought * 100, 1) if bought else 0, fmt="pct", unit="%", hint="pieces sold / pieces bought in the month", id="m_ratio"),
+    ]
+
+    def split(col: str, name: str) -> dict:
+        g = m.groupby(col).agg(Bought=("pu", "sum"), Bought_v=("puv", "sum"), Sold=("sl", "sum"), Ret=("sr", "sum"), Sold_v=("slv", "sum"))
+        g = g[(g["Bought"] != 0) | (g["Sold"] != 0)].sort_values("Sold_v", ascending=False).head(25)
+        out = pd.DataFrame({name: [str(i) for i in g.index], "Bought": g["Bought"].astype(int).values,
+                            "Bought value": g["Bought_v"].round(0).values, "Sold": (g["Sold"] - g["Ret"]).astype(int).values,
+                            "Returned": g["Ret"].astype(int).values, "Sold value": g["Sold_v"].round(0).values})
+        return table(out, sort=False, fmt={name: "text", "Bought value": "inr", "Sold value": "inr"})
+
+    return {"label": label, "kpis": kp, "by_vendor": split("vendor", "Vendor"), "by_outfit": split("outfit", "Outfit"), "empty": False}
 
 
 # ------------------------------------------------------------------------------------------------ operations
@@ -635,15 +702,19 @@ def inventory_dashboard(data: dict, filters: dict | None, stuck: dict, photo) ->
     base = {"title": "Inventory report"}
     if d_all.empty:
         empty = {"kpis": [], "highlights": []}
-        return base | {"options": {k: [] for k, _c, _l in FILTERS}, "notices": [notice("Easy Trade sent no stock rows.", "warning")],
+        return base | {"options": {k: [] for k, _c, _l in FILTERS} | {"month": []}, "month": None, "notices": [notice("Easy Trade sent no stock rows.", "warning")],
                        "ops": empty, "mgmt": empty, "loaded": None}
     d = apply_filters(d_all, filters or {})
     notices = []
     if d.empty:
         notices.append(notice("Nothing matches the filters you picked. Clear one of them to see designs again.", "info"))
+    if (filters or {}).get("month"):
+        notices.append(notice("Month picked: the totals for the month are at the top. The designs below are the ones that came in "
+                              "during it (first or latest lot); their stock is as it stands today.", "info"))
     fab_known = float((d_all["fabric"] != NO_FABRIC).mean() * 100)
     loaded = {"designs": len(d_all), "shown": len(d), "in_stock": int((d_all["left"] > 0).sum()),
               "fabric_known_pct": round(fab_known), "as_of": data["today"].strftime("%d %b %Y")}
-    return base | {"loaded": loaded, "options": options(d_all), "notices": notices,
+    return base | {"loaded": loaded, "options": options(d_all, data["months"]), "notices": notices,
+                   "month": month_report(data["months"], filters or {}),
                    "ops": _operations(d, data["months"], data["masters"], filters or {}, photo),
                    "mgmt": _management(d, data["months"], filters or {}, stuck, photo)}
