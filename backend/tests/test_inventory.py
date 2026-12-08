@@ -445,3 +445,35 @@ def test_chatbot_data_tools_query_stock_per_design(data):
         raise RuntimeError("Easy Trade is down")
     broken = DataTools(Store(), extra={"inventory": down})
     assert "inventory" not in broken.tables()          # the sheets' tables still work
+
+
+# ---------------------------------------------------------------------------------------------- month filter
+def test_month_options_run_oldest_first(data):
+    opts = inv.options(data["designs"], data["months"])["month"]
+    assert opts == ["Apr 2026", "Jun 2026", "Sep 2026", "Oct 2026", "Nov 2026"]
+
+
+def test_month_keeps_designs_that_came_in_that_month(data):
+    d = inv.apply_filters(data["designs"], {"month": ["Oct 2026"]})
+    assert sorted(d["id"]) == [1, 4]                         # design 1 last lot, design 4 first and last lot
+    d = inv.apply_filters(data["designs"], {"month": ["Sep 2026", "Jun 2026"]})
+    assert sorted(d["id"]) == [1, 2, 5]
+    assert len(inv.apply_filters(data["designs"], {"month": []})) == 5
+
+
+def test_month_report_totals_and_narrowing(data):
+    r = inv.month_report(data["months"], {"month": ["Nov 2026"]})
+    k = {x["id"]: x["value"] for x in r["kpis"]}
+    assert k["m_bought"] == 35 and k["m_sold"] == (70 - 3) + 10 and k["m_ret"] == 3
+    one = inv.month_report(data["months"], {"month": ["Nov 2026"], "vendor": ["Flo (Jaipur)"]})
+    assert {x["id"]: x["value"] for x in one["kpis"]}["m_bought"] == 15
+    assert inv.month_report(data["months"], {}) is None
+    assert inv.month_report(data["months"], {"month": ["Jan 2026"]})["empty"] is True
+
+
+def test_month_narrows_the_flow_chart_and_dashboard(data):
+    page = inv.inventory_dashboard(data, {"month": ["Nov 2026"]}, inv.stuck_options(None, None, None), photo)
+    assert page["ops"]["flow"]["categories"] == ["Nov 26"]
+    assert page["month"]["label"] == "Nov 2026" and "Nov 2026" in page["options"]["month"]
+    assert any("Month picked" in n["text"] for n in page["notices"])
+    assert inv.inventory_dashboard(data, {}, inv.stuck_options(None, None, None), photo)["month"] is None

@@ -373,17 +373,18 @@ def _inventory_data() -> tuple[dict, Dataset]:
     return hit[1], ds
 
 
-def _inv_filters(vendor, outfit, fabric, dept, band) -> dict:
-    return {"vendor": _clean(vendor), "outfit": _clean(outfit), "fabric": _clean(fabric), "dept": _clean(dept), "band": _clean(band)}
+def _inv_filters(vendor, outfit, fabric, dept, band, month=None) -> dict:
+    return {"vendor": _clean(vendor), "outfit": _clean(outfit), "fabric": _clean(fabric), "dept": _clean(dept), "band": _clean(band),
+            "month": _clean(month)}
 
 
 @app.get("/api/inventory", dependencies=[Depends(require_auth)])
 def inventory(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [],
-              idle: str = "", since: str = "", until: str = ""):
+              idle: str = "", since: str = "", until: str = "", month: Multi = []):
     """Merchandise inventory report from Easy Trade: live stock (operations) and what to repeat / what is stuck
     (management). idle = days without a sale for the stuck list; since / until = last arrival between these dates."""
     data, ds = _inventory_data()
-    f = _inv_filters(vendor, outfit, fabric, dept, band)
+    f = _inv_filters(vendor, outfit, fabric, dept, band, month)
     so = inv.stuck_options(idle, since, until)
     params = [f, {k: so[k] for k in ("idle", "from", "to")}]
     body = _memo("inventory", (ds,), params, lambda: inv.inventory_dashboard(data, f, so, _photo_url))
@@ -392,10 +393,10 @@ def inventory(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: 
 
 @app.get("/api/inventory/report.pdf", dependencies=[Depends(require_auth)])
 def inventory_report(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [],
-                     idle: str = "", since: str = "", until: str = ""):
+                     idle: str = "", since: str = "", until: str = "", month: Multi = []):
     """The inventory report as a PDF for the chosen filters (what to buy, what to skip)."""
     data, ds = _inventory_data()
-    f = _inv_filters(vendor, outfit, fabric, dept, band)
+    f = _inv_filters(vendor, outfit, fabric, dept, band, month)
     so = inv.stuck_options(idle, since, until)
     feed = get_feed()
     feed.photos.prefetch(inv_pdf.report_photo_ids(data, f, so), limit_seconds=30)

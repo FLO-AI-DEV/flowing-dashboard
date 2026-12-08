@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { api, type Params } from "./client";
 import type { InventoryData } from "./types";
 
-export const INVENTORY_KEYS = ["vendor", "outfit", "fabric", "dept", "band", "idle", "since", "until"];
+export const INVENTORY_KEYS = ["vendor", "outfit", "fabric", "dept", "band", "month", "idle", "since", "until"];
 
 /** The request the Inventory page makes for a set of filters. The preload below uses the same function with no
  *  filters, so its answer is the very entry the page reads when it opens (same query key). */
@@ -13,6 +13,7 @@ export function inventoryParams(values: Record<string, string[]>): Params {
     fabric: values.fabric ?? [],
     dept: values.dept ?? [],
     band: values.band ?? [],
+    month: values.month ?? [],
     idle: values.idle?.[0] ?? "",
     since: values.since?.[0] ?? "",
     until: values.until?.[0] ?? "",
