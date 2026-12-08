@@ -29,14 +29,14 @@ TERMS: list[Term] = [
          "A headline number shown in a box at the top of a page, like Open orders 30. The small text under it "
          "explains it.", "Top of every page"),
     Term("Dashboard", ("dashboard",),
-         "One screen that reads Flo-Wing's Google Sheets every minute and shows the important numbers and lists. "
+         "One screen that reads Flo-Wing's Google Sheets every 3 minutes and shows the important numbers and lists. "
          "It only reads the order, payment, enquiry, returns and purchase (Easy Trade) sheets; it never changes them.",
          "Whole app"),
     Term("Filter", ("filter", "filters"),
          "Shows only part of the data, e.g. one month, channel or sales person. Clear the filter to see everything.",
          "Below each page title"),
     Term("Live / synced", ("live", "synced", "sync"),
-         "The dashboard reads the sheets again every minute. 'Synced 20s ago' is when they were last read.", "Top bar"),
+         "The dashboard checks for new data when you open a page or come back to it (the server re-reads the sheets at most every 3 minutes). 'Synced 20s ago' is when they were last read.", "Top bar"),
     Term("Demo data", ("demo data", "demo"),
          "Made-up practice data shown when no Google key is set up. With the key set, real sheet data is shown.",
          "Top bar"),

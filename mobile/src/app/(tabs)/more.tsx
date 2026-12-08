@@ -91,7 +91,7 @@ export default function More() {
           ))}
           {status.data?.source === "demo" && <T v="small">The server is showing demo data, not the real sheets.</T>}
           <Button label={reading ? "Reading the sheets…" : "Read the sheets now"} onPress={readNow} disabled={reading} />
-          <T v="small" style={{ fontSize: 12.5 }}>The app also reads them by itself every minute, and when you pull down on any page.</T>
+          <T v="small" style={{ fontSize: 12.5 }}>The app also reads them when you open it or come back to it, and when you pull down on any page.</T>
         </Card>
       </View>
 

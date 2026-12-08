@@ -15,7 +15,10 @@ disagree.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+import threading
 from dataclasses import dataclass
 
 import pandas as pd
@@ -124,6 +127,23 @@ def read_order_tab(grid, tab: str):
     return df, lay
 
 
+# Each order tab is read once per change: when one tab is edited, the other tabs reuse their last parse.
+_tab_cache: dict[str, tuple[str, pd.DataFrame]] = {}
+_tab_lock = threading.Lock()
+
+
+def _read_order_tab_cached(grid, tab: str) -> pd.DataFrame:
+    digest = hashlib.blake2b(json.dumps(grid, ensure_ascii=False, default=str).encode(), digest_size=16).hexdigest()
+    with _tab_lock:
+        hit = _tab_cache.get(tab)
+    if hit and hit[0] == digest:
+        return hit[1]
+    df, _lay = read_order_tab(grid, tab)
+    with _tab_lock:
+        _tab_cache[tab] = (digest, df)
+    return df
+
+
 def _done(s: pd.Series) -> pd.Series:
     return s.map(lambda v: any(w in str(v).upper() for w in DONE_WORDS))
 
@@ -140,7 +160,7 @@ def parse_orders(tab_grids: list[tuple[str, list]]):
                                  "Google to finish loading.", "warning"))
             continue
         try:
-            df, _lay = read_order_tab(grid, tab)
+            df = _read_order_tab_cached(grid, tab)
         except SheetLayoutError as e:
             issues.append(notice(f"{tab}: layout changed — {', '.join(e.missing)} not found. "
                                  "That tab is left out until it is fixed.", "warning"))

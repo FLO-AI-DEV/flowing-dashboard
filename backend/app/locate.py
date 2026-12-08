@@ -26,6 +26,7 @@ for the headings instead:
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -114,6 +115,7 @@ def _labels(grid, r, width) -> list[list[str]]:
     return out
 
 
+@lru_cache(maxsize=131_072)
 def _strength(key: str, label: str) -> int:
     if label == key:
         return _EXACT
@@ -242,7 +244,12 @@ def read_table(grid, cols: list[Col], tab: str = "", scan: int = 30, key_fields:
     text = df.astype(str).apply(lambda s: s.str.strip())
     keys = key_fields or [c.field for c in cols if c.required] or fields
     has_key = (text[keys] != "").any(axis=1)
-    is_total = text.apply(lambda s: s.map(_is_total)).any(axis=1)
+    # Only cells that mention "total" can be a TOTAL row: check those few, not every cell of the sheet.
+    maybe = text.apply(lambda s: s.str.contains("total", case=False, regex=False)).any(axis=1)
+    is_total = pd.Series(False, index=df.index, dtype=bool)
+    if maybe.any():
+        hit = text[maybe].apply(lambda s: s.map(_is_total)).any(axis=1)
+        is_total = pd.Series(df.index.isin(hit[hit].index), index=df.index, dtype=bool)
     heading_keys = {f: norm_key(h) for f, h in lay.headings.items() if f not in lay.inferred}
     hits = pd.Series(0, index=df.index)
     for f, hk in heading_keys.items():

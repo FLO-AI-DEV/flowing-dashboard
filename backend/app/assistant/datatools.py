@@ -1,7 +1,7 @@
 """Exact look-ups over every row of the Flo-Wing CRM sheets, for the chatbot.
 
 The model never "remembers" figures. The backend already keeps the latest copy of every sheet in memory (re-read
-every minute), so when a question needs data the model calls one of these tools and gets exact rows and totals:
+every 3 minutes), so when a question needs data the model calls one of these tools and gets exact rows and totals:
 
   query   one table: filters, group by, sum / count / average / min / max, sort, top N, or matching rows
   search  free text ("atipoorv", "FWSO-08501", "parcel track") across every row of every table; scope="all"

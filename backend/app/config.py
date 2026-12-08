@@ -83,7 +83,7 @@ SHEET_REGISTRY: dict[str, dict] = {
 class Settings:
     data_source: str = "demo"                   # "google" or "demo"
     service_account_info: dict | None = None    # parsed service-account JSON (google mode)
-    live_ttl: int = 60                          # sheet DATA is re-read at most this often (seconds)
+    live_ttl: int = 180                         # sheet DATA is re-read at most this often (seconds); 3 min keeps Vercel's free CPU
     tab_ttl: int = 600                          # tab list is re-read at most this often (seconds)
     refresh_cooldown: int = 15                  # minimum seconds between two forced refreshes
     passcode: str | None = None                 # when set, the API requires a login
@@ -151,7 +151,7 @@ def get_settings() -> Settings:
     return Settings(
         data_source=source,
         service_account_info=sa,
-        live_ttl=int(os.getenv("LIVE_TTL_SECONDS", "60")),
+        live_ttl=int(os.getenv("LIVE_TTL_SECONDS", "180")),
         tab_ttl=int(os.getenv("TAB_TTL_SECONDS", "600")),
         refresh_cooldown=int(os.getenv("REFRESH_COOLDOWN_SECONDS", "15")),
         passcode=os.getenv("DASHBOARD_PASSCODE") or None,

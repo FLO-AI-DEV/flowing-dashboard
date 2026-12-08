@@ -125,7 +125,7 @@ FEATURES = [
     ({"download", "csv", "export", "excel"},
      "Tables have a **CSV** button under them; it saves exactly the rows you see with the current filters."),
     ({"refresh", "reload", "sync", "update", "updated", "live", "latest"},
-     "The dashboard reads the Google Sheets again every minute by itself. The ↻ button in the top bar reads them "
+     "The dashboard checks for new data when you open a page or come back to it (the sheets are re-read at most every 3 minutes). The ↻ button in the top bar reads them "
      "right now, and the live light next to it shows when the data was last read."),
     ({"dark", "light", "theme", "mode"},
      "Use the moon / sun button in the top bar to switch between dark and light mode. By default it follows your "

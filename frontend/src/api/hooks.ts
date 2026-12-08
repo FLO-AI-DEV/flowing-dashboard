@@ -4,20 +4,20 @@ import { reportError, reportFetching, reportMeta } from "../lib/live";
 import { api, type Params } from "./client";
 import type { Envelope, Health, StatusData } from "./types";
 
-export const REFRESH_MS = 60_000;
+export const REFRESH_MS = 180_000;
 
-/** One dashboard endpoint. Re-reads every minute (the server re-reads Google at most once a minute), keeps the
- *  previous result on screen while filters change, and reports its sync state to the live store. */
+/** One dashboard endpoint. No timer: a page that sits open does not keep asking the server (that cost server time
+ *  on the free plan). It re-reads when the page is opened or you come back to the tab and the copy is over 3 minutes
+ *  old, and ↻ reads it now. Keeps the previous result on screen while filters change. */
 export function useDashboard<T extends Envelope>(path: string, params: Params, enabled = true) {
   const q = useQuery<T, Error>({
     queryKey: [path, params],
     queryFn: () => api<T>(path, params),
     enabled,
-    refetchInterval: REFRESH_MS,
-    refetchIntervalInBackground: false,
+    refetchInterval: false,
     refetchOnWindowFocus: true,
     placeholderData: keepPreviousData,
-    staleTime: 15_000,
+    staleTime: REFRESH_MS,
     retry: (count, err) => count < 3 && !("status" in err && (err as { status: number }).status === 401),
   });
   useEffect(() => {
@@ -33,8 +33,8 @@ export function useStatus() {
   return useQuery<StatusData, Error>({
     queryKey: ["/status"],
     queryFn: () => api<StatusData>("/status"),
-    refetchInterval: REFRESH_MS,
-    staleTime: 15_000,
+    refetchInterval: false,
+    staleTime: REFRESH_MS,
   });
 }
 

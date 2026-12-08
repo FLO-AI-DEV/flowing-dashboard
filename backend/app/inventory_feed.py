@@ -214,6 +214,16 @@ class InventoryFeed:
         first: the warm-up call). With no copy at all, the first read is waited for."""
         with self._state:
             have = self._snap
+        if (have is None or have.raw is None) and not wait and self.configured:
+            # A server that just started: show the last copy in Redis at once (no ~10 s Easy Trade wait for the
+            # first visitor), and read Easy Trade behind it when that copy is due.
+            got = self._from_shared(newer_than=0)
+            if got is not None:
+                if time.time() - (got.fetched_at or 0) > self.interval():
+                    with self._state:
+                        got.stale = True
+                    self._refresh_bg()
+                return got
         if have is None or have.raw is None:
             got = self._refresh()             # waits; after a failure _refresh answers at once until the back-off ends
             return got or Snapshot(None, None, "", error="Easy Trade could not be read.")

@@ -268,9 +268,25 @@ def test_new_server_serves_the_older_redis_copy_when_easy_trade_is_down(configur
     shared.flush()
     feed = InventoryFeed(shared=SharedCache("https://u.example", "t", session=fake),
                          client_factory=lambda: FakeClient(fail=True), snapshot_file="")
-    snap = feed.get()
-    assert snap.raw is not None and snap.stale and "could not be reached" in snap.error
+    snap = feed.get()                                          # served at once, marked old; Easy Trade read behind it
+    assert snap.raw is not None and snap.stale
+    feed._bg.join(5)
+    again = feed.get()
+    assert again.raw is not None and again.stale and "could not be reached" in again.error
     assert feed.get().raw is not None                          # during the back-off too
+    assert feed.get(wait=True).raw is not None                 # the warm-up call too
+
+
+def test_new_server_does_not_wait_for_easy_trade_when_redis_has_a_copy(configured):
+    fake = FakeUpstash()
+    shared = SharedCache("https://u.example", "t", session=fake)
+    shared.put(SNAP_KEY, time.time() - 600, snapshot(), keep=3 * 24 * 3600)              # 10 min old: still fresh
+    shared.flush()
+    client = FakeClient()
+    feed = InventoryFeed(shared=SharedCache("https://u.example", "t", session=fake), client_factory=lambda: client,
+                         snapshot_file="")
+    snap = feed.get()
+    assert snap.raw is not None and not snap.stale and client.queries == 0
 
 
 def test_feed_without_settings_uses_a_saved_file(tmp_path, monkeypatch):

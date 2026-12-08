@@ -58,8 +58,16 @@ def idx_to_col(i: int) -> str:
     return s
 
 
+_NOT_KEY = re.compile(r"[^A-Z0-9]")
+
+
+@lru_cache(maxsize=262_144)
+def _norm_key(s: str) -> str:
+    return _NOT_KEY.sub("", s.upper())
+
+
 def norm_key(x) -> str:
-    return re.sub(r"[^A-Z0-9]", "", str(x).upper())
+    return _norm_key(x if isinstance(x, str) else str(x))
 
 
 def num(s):

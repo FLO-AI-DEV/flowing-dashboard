@@ -14,7 +14,7 @@ the web dashboard, so every number matches the web pages exactly, and it include
 
 Every screen: month chips, a **Filters** sheet (designer, vendor, client…), tables with a fixed first column that
 scroll sideways and sort on tap, charts that show exact figures when you tap a month, pull down to read the sheets
-again, light and dark mode following the phone, refresh every minute and whenever the app is reopened.
+again, light and dark mode following the phone, refresh whenever a screen is opened or the app is reopened (no timer while it sits open).
 
 ## Run it on your phone (development)
 

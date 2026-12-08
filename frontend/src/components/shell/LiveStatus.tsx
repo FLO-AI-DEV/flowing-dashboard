@@ -22,7 +22,7 @@ export function LiveStatus() {
   const label = down ? "Offline" : stale ? "Delayed" : "Live";
   const title = down
     ? live.error ?? "Cannot reach the server"
-    : `Sheets last read at ${clockIST(synced)} IST. The dashboard checks for new data every minute.${live.meta?.stale ? " Google did not answer the last read, so the previous copy is shown." : ""}`;
+    : `Sheets last read at ${clockIST(synced)} IST. The dashboard checks for new data when you open a page or come back to it; ↻ reads them now.${live.meta?.stale ? " Google did not answer the last read, so the previous copy is shown." : ""}`;
   return (
     <div className={cls} title={title} aria-live="polite">
       <span className="dot" aria-hidden="true" />

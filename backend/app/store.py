@@ -31,7 +31,7 @@ from .sources.google import SheetAccessError
 
 KINDS = ["orders", "payments"]
 REFRESH_AHEAD = 0.5          # a cached read older than half its life is re-read in the background
-OLD_TAB_TTL = 6 * 3600      # month tabs older than last month are re-read every 6 hours, not every minute
+OLD_TAB_TTL = 6 * 3600      # month tabs older than last month are re-read every 6 hours, not every few minutes
 
 
 # The PO log has ~12,000 rows (and keeps growing). The dashboard reads only the rows of the chosen time window:

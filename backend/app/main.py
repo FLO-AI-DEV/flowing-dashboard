@@ -345,6 +345,7 @@ def datetime_from_ts(ts: float | None) -> datetime | None:
 
 _inv_parsed: dict = {}
 _inv_lock = threading.Lock()
+_inv_parse_lock = threading.Lock()
 
 
 def _inventory_data() -> tuple[dict, Dataset]:
@@ -353,15 +354,20 @@ def _inventory_data() -> tuple[dict, Dataset]:
     snap = get_feed().get()
     if snap.raw is None:
         raise HTTPException(status_code=503, detail=snap.error or "Easy Trade could not be read.")
-    lines = (get_store().peek("purchase") or {}).get("lines")
-    fabrics = inv.fabric_lookup(lines) if lines is not None else {}
-    key = (snap.version, len(fabrics), str(now_ist().date()))
+    purchase = get_store().peek("purchase") or {}
+    key = (snap.version, bool(purchase), str(now_ist().date()))
     with _inv_lock:
         hit = _inv_parsed.get("data")
     if hit is None or hit[0] != key:
-        data = inv.parse_snapshot(snap.raw, fabrics)
-        with _inv_lock:
-            _inv_parsed["data"] = hit = (key, data)
+        with _inv_parse_lock:                  # parse once: requests arriving together wait for the same parse
+            with _inv_lock:
+                hit = _inv_parsed.get("data")
+            if hit is None or hit[0] != key:
+                lines = purchase.get("lines")
+                fabrics = inv.fabric_lookup(lines) if lines is not None else {}
+                data = inv.parse_snapshot(snap.raw, fabrics)
+                with _inv_lock:
+                    _inv_parsed["data"] = hit = (key, data)
     version = hashlib.sha1(json.dumps(key, default=str).encode()).hexdigest()[:12]
     ds = Dataset("inventory", hit[1], snap.fetched_at, version, error=snap.error, stale=snap.stale)
     return hit[1], ds
@@ -642,7 +648,7 @@ def alerts():
 
 
 # ------------------------------------------------------------------------------------------------ assistant
-_FETCH_TTL = 30          # seconds; the sheets themselves are re-read at most once a minute (LIVE_TTL)
+_FETCH_TTL = 30          # seconds; the sheets themselves are re-read at most every LIVE_TTL (3 minutes)
 _fetched: dict = {}
 _fetched_lock = threading.Lock()
 
@@ -954,7 +960,7 @@ def _build_defaults():
         except Exception:  # noqa: BLE001 - warming up is best effort
             pass
     builds = (home, purchase, vendor_orders, po_tracker, bills_no_po, sales_returns, enquiries, po_overview,
-              lambda: get_datatools().tables(), _inventory_default)
+              _inventory_default)
     with ThreadPoolExecutor(max_workers=len(builds)) as ex:
         list(ex.map(run, builds))
     for build in (team, orders, clients):      # same orders data as home: quick once home has read it
@@ -963,37 +969,45 @@ def _build_defaults():
 
 _last_warm = [0.0]
 _warm_lock = threading.Lock()
+_photos_warmed = [""]
 
 
 @app.get("/api/warm")
 def warm():
     """Keeps the data ready. A free scheduler (e.g. cron-job.org) calls this every 5 minutes: it re-reads the sheets that
     are getting old, saves them to the shared cache and rebuilds the slow pages, so people rarely wait on Google.
-    No sign-in needed: it returns no data, and runs at most once a minute per server."""
+    No sign-in needed: it returns no data, runs at most once every 4 minutes (all servers together) and once an hour at night."""
+    hour = now_ist().hour
+    if (hour >= 22 or hour < 8) and now_ist().minute >= 5:
+        return {"ok": True, "skipped": "night: runs once an hour"}       # nobody reads the dashboard at night
     with _warm_lock:
-        if time.time() - _last_warm[0] < 60:
-            return {"ok": True, "skipped": "ran less than a minute ago"}
+        if time.time() - _last_warm[0] < 240:
+            return {"ok": True, "skipped": "ran less than 4 minutes ago"}
         _last_warm[0] = time.time()
-    started = time.monotonic()
     store = get_store()
+    if store.raw.shared is not None and not store.raw.shared.claim(("warm",), 240):
+        return {"ok": True, "skipped": "another server warmed up less than 4 minutes ago"}
+    started = time.monotonic()
     try:
-        get_feed().get(wait=True)      # Easy Trade stock: re-read here when due (never more often than INVENTORY_REFRESH_MIN)
+        snap = get_feed().get(wait=True)   # Easy Trade stock: re-read here when due (never more often than INVENTORY_REFRESH_MIN)
     except Exception:  # noqa: BLE001
-        pass
+        snap = None
     _build_defaults()                  # starts background re-reads of whatever is getting old
     store.raw.wait_idle(120)           # let them finish, so the next visitor (and the shared copy) gets fresh data
-    _build_defaults()                  # pages for the fresh data
-    _inventory_photos_warm()
+    _build_defaults()                  # pages for the fresh data (pages whose data did not change are not rebuilt)
+    if snap is not None and snap.version and snap.version != _photos_warmed[0]:
+        _inventory_photos_warm()       # photos only for a new stock read
+        _photos_warmed[0] = snap.version
     if store.raw.shared is not None:
         store.raw.shared.flush(30)
     return {"ok": True, "seconds": round(time.monotonic() - started, 1), "shared_cache": store.raw.shared is not None}
 
 
 def _warm_up():
-    """At start: everything a first visitor needs, built before they ask."""
-    _build_defaults()
+    """At start: the Today page, which nearly everyone opens first. Every other page is built when it is first opened
+    (building all of them on every start cost tens of seconds of CPU per new server on Vercel)."""
     try:
-        get_assistant().answer("open orders", None)
+        home()
     except Exception:  # noqa: BLE001
         pass
 

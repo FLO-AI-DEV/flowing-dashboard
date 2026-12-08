@@ -10,7 +10,7 @@
 <p align="center">
   One screen for the owner and the CRM team: how many orders came in, where open orders are waiting,
   <b>who must act</b>, which payments need a call, what customers asked about and what came back.<br>
-  Reads Flo-Wing's Google Sheets every minute. Read-only. Web app + Android/iPhone app + a built-in chatbot.
+  Reads Flo-Wing's Google Sheets every 3 minutes. Read-only. Web app + Android/iPhone app + a built-in chatbot.
 </p>
 
 <p align="center">
@@ -287,7 +287,7 @@ comments.
 | `DASHBOARD_PASSCODE` | *team password* | Turns on the password screen. |
 | `TOKEN_SECRET` | *long random text* | Signs the sign-in tokens. Keep it secret; changing it signs everyone out. |
 | `TOKEN_HOURS` | `24` | How long a sign-in lasts before the password is asked again. |
-| `LIVE_TTL_SECONDS` | `60` | How often the sheets are re-read. |
+| `LIVE_TTL_SECONDS` | `180` | How often the sheets are re-read (lower = fresher, but more Vercel CPU). |
 | `TAB_TTL_SECONDS` | `600` | How often the list of tabs is re-read. |
 | `REFRESH_COOLDOWN_SECONDS` | `15` | Minimum gap between two forced refreshes (↻ button). |
 | `NUDGE_SHEET_ID` | *sheet id* | The nudges sheet (Trigger + Staff tabs). Empty = Send buttons hidden. |
@@ -306,7 +306,7 @@ comments.
 
 **Order sheet.** One tab per month and channel (`NOV CREDIT SALE`, `NOV CASH SALE`, `Nov MUMBAI SALE`…). New month tabs are
 picked up by name. Headings can sit anywhere in the top rows; spellings like `MONA REPLY` / `BILL/PO BY MONA` are both
-understood; `3+6 pcs` counts as 9. This and last month's tabs are re-read every minute, older tabs every 6 hours.
+understood; `3+6 pcs` counts as 9. This and last month's tabs are re-read every 3 minutes, older tabs every 6 hours.
 
 | Stage | Owner | Deadline (days after order date) | Reason column shown |
 |---|---|---|---|
