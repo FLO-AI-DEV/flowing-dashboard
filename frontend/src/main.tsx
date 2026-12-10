@@ -39,7 +39,7 @@ createRoot(document.getElementById("root")!).render(
       persistOptions={{
         persister,
         maxAge: DAY_MS,
-        buster: "1",
+        buster: "2",
         dehydrateOptions: { shouldDehydrateQuery: (q) => q.state.status === "success" && q.queryKey[0] !== "/health" },
       }}
     >

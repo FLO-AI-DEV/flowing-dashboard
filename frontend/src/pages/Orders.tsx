@@ -2,12 +2,13 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useDashboard } from "../api/hooks";
 import type { HomeData, OrdersData } from "../api/types";
-import { CloseCard, PERIODS, WrongList } from "../components/DailyClose";
+import { CloseCard, PERIODS } from "../components/DailyClose";
 import { DataTable } from "../components/DataTable";
 import { FilterBar, MultiSelect } from "../components/Filters";
 import { Empty, KpiStrip, Panel } from "../components/ui";
 import { useFilters } from "../lib/filters";
 import { PageHead, PageState } from "./common";
+import { OrdersPerformance } from "./OrdersPerformance";
 
 const KEYS = ["channel", "sales_person", "stage", "late", "range", "order"];
 const asIs = (s: string) => s;
@@ -19,11 +20,9 @@ function Summary({ onAll }: { onAll: () => void }) {
     <PageState q={q}>
       {(h) => (
         <>
-          <PageHead title="Orders" lede="Are today's orders done, and what is holding up the rest. Tap a cause to see the orders." meta={h.meta} />
+          <PageHead title="Orders" lede="Are today's orders done, and what is holding up the rest. Tap a card to see the orders." meta={h.meta} />
           <CloseCard c={h.close} />
-          <Panel title="What is holding things up" sub="Tap a cause to open every order behind it">
-            <WrongList items={h.close.wrong} never={h.close.never_marked} />
-          </Panel>
+          <OrdersPerformance />
           <button type="button" className="show-all" onClick={onAll}>
             See every open order <ChevronRight aria-hidden="true" />
           </button>

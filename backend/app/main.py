@@ -489,6 +489,14 @@ def orders(month: Multi = [], channel: Multi = [], sales_person: Multi = [], sta
     return _envelope(_memo("orders", (ds,), f, lambda: ords.orders_dashboard(d, f)), ds)
 
 
+@app.get("/api/orders/performance", dependencies=[Depends(require_auth)])
+def orders_performance(period: str = "week", channel: Multi = []):
+    """The order sheet's KPI page: headline numbers, sales person KRA, what is pending after Mona's reply, who did what."""
+    d, ds = _orders()
+    f = {"period": period, "channel": _clean(channel)}
+    return _envelope(_memo("orders_perf", (ds,), f, lambda: ords.performance_dashboard(d, f)), ds)
+
+
 @app.get("/api/cause/{key}", dependencies=[Depends(require_auth)])
 def cause(key: str, range: str = "", order: str = "oldest"):
     d, ds = _orders()

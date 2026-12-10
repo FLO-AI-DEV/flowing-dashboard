@@ -234,3 +234,40 @@ def test_po_not_sent_box_filters_like_an_age_box():
     rows = pm.person_rows(d, "crm", "Kiran", bucket="not_sent")
     assert rows["client"].tolist() == ["Unsent"] and rows["days_out"].iloc[0] == 5     # timer from the day the PO was made
     assert pm.nudge_rows(d, "crm:Kiran", "b:not_sent")["client"].tolist() == ["Unsent"]
+
+
+# ---------------------------------------------------------------------------------------------- PO log dates
+def test_po_log_dates_mix_month_first_and_day_first_rows():
+    """Real rows of the PO mirror (Dec 2026): form rows arrive month-first, CRM-typed rows day-first, in one column."""
+    from app.core import parse_log_dates
+    col = ["12/7/2026 10:29:44", "12/8/2026 18:57:46", "12/10/2026 10:25:38",         # month-first: 7, 8 and 10 Dec
+           "24/11/2026 17:36:50", "01/12/2026 10:49:20", "08/12/2026 11:23:24",        # day-first: 24 Nov, 1 Dec, 8 Dec
+           "10/29/2026 10:21:07", "", "45000"]
+    got = parse_log_dates(pd.Series(col), today="2026-12-10")
+    want = ["2026-12-07", "2026-12-08", "2026-12-10", "2026-11-24", "2026-12-01", "2026-12-08", "2026-10-29"]
+    assert [d.strftime("%Y-%m-%d") for d in got[:7]] == want
+    assert pd.isna(got[7])
+
+
+def test_po_log_dates_never_land_in_the_future_and_follow_the_row_above():
+    from app.core import parse_log_dates
+    # 11/12 could be 11 Dec or 12 Nov; 11 Dec is after today (10 Dec), so it is 12 Nov
+    got = parse_log_dates(pd.Series(["12/10/2026 09:00:00", "11/12/2026 09:00:00"]), today="2026-12-10")
+    assert got[0] == pd.Timestamp("2026-12-10") and got[1] == pd.Timestamp("2026-11-12")
+    # with both readings possible, the row above decides: 4/5 after 3 May is 4 May, not 5 Apr
+    got = parse_log_dates(pd.Series(["5/3/2026 09:00:00", "4/5/2026 09:00:00"]), today="2026-12-10")
+    assert got[0] == pd.Timestamp("2026-05-03") and got[1] == pd.Timestamp("2026-05-04")
+
+
+def test_mirror_header_reads_the_timestamp_column_not_the_first_note_column():
+    """The PO mirror's heading row (Dec 2026): 'Timestamp' over the order date, 'Column 1' over the first follow-up note.
+    'Column 1' used to win, so every order lost its date and the page showed no waiting times."""
+    head = ["Timestamp", "PARTY NAME", "PO NO.", "CONTACT NO", "AMOUNT", "SALES PERSON ", "PO SEND", "STATUS", "ASSINGED TO",
+            "Column 1", "FOLLOW UP -1", "FOLLOW UP -3", "FOLLOW UP -4", "Column 14", "FOLLOW UP -6", "FOLLOW UP - 7",
+            "FOLLOW UP- 8", "FOLLOW UP- 9", "FOLLOW UP- 10", "Column 20"]
+    row = ["12/8/2026 18:57:46", "SAMPURNA (KOLKATA) W.S.", "FWSO-08725/2627", "9330700423", "201459", "PIYUSH", "YES", "",
+           "KIRAN", "po share msg drop  —  09/12/2026 12:00:56 PM"]
+    d = pm.parse_payments([head, row + [""] * (20 - len(row))], tab="PO LOG", today="2026-12-10")
+    o = d["orders"].iloc[0]
+    assert o["created"] == pd.Timestamp("2026-12-08")        # 8 Dec (month-first), not the note and not 12 Aug
+    assert o["owner"] == "Kiran" and o["days_pending"] == 2

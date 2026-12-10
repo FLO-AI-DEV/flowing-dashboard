@@ -26,7 +26,7 @@ from collections import Counter
 
 import pandas as pd
 
-from ..core import month_label, month_sort_key, norm_key, parse_dates, today_ist
+from ..core import month_label, month_sort_key, norm_key, parse_dates, parse_log_dates, today_ist
 from ..locate import Col, locate
 from ..tables import kpi, notice, table
 
@@ -36,15 +36,17 @@ FOLLOWUP_DAYS = 2        # a pending order not followed up for this many days is
 BULK_MIN = 10            # the same note + time stamp on this many rows = a bulk paste, ignored
 
 PAY_COLS = [
-    Col("created", "COLUMN 1", "TIMESTAMP", "DATE", expect="date"),
-    Col("client", "COLUMN 2", "PARTY NAME", "CLIENT NAME", after="created", expect="text"),
-    Col("so", "COLUMN 3", "SO NO", "SALE ORDER", "PO NO", after="client"),
+    # Real headings first: the mirror's header row now says "Timestamp" over the order date and "Column 1" over the first
+    # follow-up note, so the old form default "COLUMN 1" must be the last guess, never the first.
+    Col("created", "TIMESTAMP", "DATE", "COLUMN 1", expect="date"),
+    Col("client", "PARTY NAME", "CLIENT NAME", "COLUMN 2", after="created", expect="text"),
+    Col("so", "SO NO", "SALE ORDER", "PO NO", "COLUMN 3", after="client"),
     Col("contact", "CONTACT NO", "CONTACT", required=False),
     Col("amount", "AMOUNT", "PO AMOUNT", required=False),
-    Col("sales_person", "COLUMN 6", "SALES PERSON", required=False, after="amount"),
+    Col("sales_person", "SALES PERSON", "COLUMN 6", required=False, after="amount"),
     Col("po_send", "PO SEND", required=False),
     Col("status", "PAYMENT STATUS", "STATUS", required=False),
-    Col("owner", "COLUMN 9", "ASSIGNED TO", "CRM", required=False, after="status"),
+    Col("owner", "ASSIGNED TO", "ASSINGED TO", "CRM", "COLUMN 9", required=False, after="status"),
     Col("owner2", "COLUMN 20", required=False),
     # optional columns the team adds to the right of the sheet; the page works without them
     Col("promised", "PROMISED DATE", "PROMISE DATE", "PAYMENT PROMISED", "PROMISED PAYMENT DATE", required=False),
@@ -196,7 +198,7 @@ def parse_payments(grid, tab: str = TAB, today=None) -> dict:
     seen = Counter((norm_key(t), ts) for r in rows for t, ts in r["notes"] if pd.notna(ts))
     bulk = {k for k, n in seen.items() if n >= BULK_MIN}
     d = pd.DataFrame(rows)
-    d["created"] = parse_dates(d["created"].str.split(" ").str[0])
+    d["created"] = parse_log_dates(d["created"].str.split(" ").str[0])
     d = d[d["created"].isna() | (d["created"] >= FY_START)]
     d["so_key"] = d["so"].str.upper().str.replace(r"\s+", "", regex=True)
     dups = d.loc[d["so_key"].ne("") & d.duplicated("so_key", keep="last"), ["so", "sales_person"]] if len(d) else d.iloc[0:0]

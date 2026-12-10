@@ -315,7 +315,7 @@ export default function Payments() {
               <Panel title="How long POs have waited" sub={`${d.buckets.filter((b) => b.key !== "not_sent").reduce((n, b) => n + b.count, 0)} open POs. Click a box to see only those.${paid ? ` Paid today: ${paid.value} (${paid.hint}).` : ""}`}>
                 <div className="po-buckets">
                   {d.buckets.map((b) => (
-                    <button key={b.key} type="button" className={`po-bucket tone-${BUCKET_TONE[b.key]}${bucket === b.key ? " is-set" : ""}`} aria-pressed={bucket === b.key} onClick={() => set("bucket", bucket === b.key ? [] : [b.key])}>
+                    <button key={b.key} type="button" className={`po-bucket tone-${BUCKET_TONE[b.key]} age-${b.key}${bucket === b.key ? " is-set" : ""}`} aria-pressed={bucket === b.key} onClick={() => set("bucket", bucket === b.key ? [] : [b.key])}>
                       <b className="num">{b.count}</b>
                       <span>{b.label}</span>
                       <em className="num">{inrShort(b.amount)}</em>

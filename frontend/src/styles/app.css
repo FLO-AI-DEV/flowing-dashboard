@@ -1793,6 +1793,14 @@ button.wrong-top:hover { background: var(--hover); }
 .po-bucket em { color: var(--muted); font-style: normal; font-size: var(--t-sm); }
 .po-bucket.tone-bad { background: var(--neg-soft); border-color: transparent; } .po-bucket.tone-bad b { color: var(--neg-ink); }
 .po-bucket.tone-warn { background: var(--warn-soft); border-color: transparent; } .po-bucket.tone-warn b { color: var(--warn-ink); }
+/* Each box wears the colour of its age band, the same colours as the caller bars and their key below:
+   green 0-4, amber 5-7, red 8-10, dark red 11+. "PO not sent" is not an age, so it is slate with a dashed edge. */
+.po-bucket { border-top: 4px solid var(--rule-strong); }
+.po-bucket.age-on_track { background: var(--pos-soft); border-color: var(--pos); } .po-bucket.age-on_track b { color: var(--pos-ink); }
+.po-bucket.age-due_soon { background: var(--warn-soft); border-color: #d99a1c; } .po-bucket.age-due_soon b { color: var(--warn-ink); }
+.po-bucket.age-overdue { background: var(--neg-soft); border-color: var(--neg); } .po-bucket.age-overdue b { color: var(--neg); }
+.po-bucket.age-past_limit { background: color-mix(in srgb, var(--neg-ink) 16%, transparent); border-color: var(--neg-ink); } .po-bucket.age-past_limit b { color: var(--neg-ink); }
+.po-bucket.age-not_sent { background: var(--hover); border: 1px dashed var(--muted); border-top: 4px solid var(--muted); } .po-bucket.age-not_sent b { color: var(--ink-2); }
 @media (max-width: 760px) { .po-buckets { grid-template-columns: repeat(2, 1fr); } }
 .po-list { list-style: none; margin: 8px 0 0; padding: 0; }
 .wrong-item li.po-row { display: block; font-size: inherit; color: inherit; }
@@ -2154,3 +2162,20 @@ span.inv-ph { cursor: default; }
 .inv-lightbox figcaption { margin-top: 10px; font-size: var(--t-sm); color: var(--ink); line-height: 1.5; }
 .inv-lightbox .muted { color: var(--muted); font-size: var(--t-xs); }
 .inv-lb-x { position: absolute; top: 8px; right: 8px; background: var(--sheet); }
+
+/* ---- Orders: the order sheet's KPI page ---------------------------------------------------------------------- */
+.perf-filters { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.perf-cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.perf-card { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; text-align: left; border-radius: var(--r-control); border: 1px solid var(--rule-strong); border-top-width: 4px; background: var(--hover); }
+.perf-card b { font-size: 26px; line-height: 1.1; }
+.perf-card b small { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
+.perf-send { padding: 0 16px 10px; }
+.perf-card span { color: var(--ink-2); font-size: var(--t-sm); font-weight: 600; }
+.perf-card em { color: var(--muted); font-style: normal; font-size: var(--t-sm); }
+.perf-card.tone-good { background: var(--pos-soft); border-color: var(--pos); } .perf-card.tone-good b { color: var(--pos-ink); }
+.perf-card.tone-warn { background: var(--warn-soft); border-color: #d99a1c; } .perf-card.tone-warn b { color: var(--warn-ink); }
+.perf-card.tone-bad { background: var(--neg-soft); border-color: var(--neg); } .perf-card.tone-bad b { color: var(--neg-ink); }
+button.perf-card { cursor: pointer; font: inherit; }
+button.perf-card.is-set { outline: 2px solid var(--accent); outline-offset: 1px; }
+.perf-execs { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+@media (max-width: 900px) { .perf-cards { grid-template-columns: repeat(2, 1fr); } }

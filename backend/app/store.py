@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from .config import SHEET_REGISTRY, Settings
-from .core import parse_dates, today_ist
+from .core import parse_dates, parse_log_dates, today_ist
 from .dashboards import orders as ords
 from .dashboards import enquiries as enqs
 from .dashboards import payments as pays
@@ -302,7 +302,7 @@ class DataStore:
             head = self.part(sid, tab, f"A1:{PO_LAST_COL}1")
             col = [r[0] if r else "" for r in dates.value]
             last = max((i for i, v in enumerate(col) if str(v).strip()), default=0) + 1      # last row with a date
-            when = parse_dates(pd.Series(col[1:last]))
+            when = parse_log_dates(pd.Series(col[1:last]))
             start = po_window_start(window)
             hit = when.index[when >= start]
             if len(hit):

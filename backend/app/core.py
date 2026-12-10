@@ -137,6 +137,53 @@ def parse_dates(s):
     return out
 
 
+_SLASH_DATE = re.compile(r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})")
+
+
+def parse_log_dates(s, today=None):
+    """Order dates of the PO log, where two layouts share one column: rows the form wrote arrive month-first
+    ("12/8/2026 18:57:46" = 8 Dec) and rows typed in the CRM sheet are day-first ("08/12/2026"). A date like 12/8 is
+    ambiguous on its own, so it is settled by what is sure: a day above 12 gives the layout away, a date in the future
+    is impossible, and the log runs in time order, so of the two readings the one nearer the row above wins (nearer today for the first row).
+    Other cell kinds (serial numbers, ISO text) are read as parse_dates does."""
+    s = pd.Series(s)
+    out = parse_dates(s)                       # serials and anything that is not d/m/yyyy; day-first by default
+    limit = (pd.Timestamp(today) if today is not None else today_ist()).normalize() + pd.Timedelta(days=1)
+    text = s.astype(str)
+    prev = None
+    resolved = {}
+    for idx, v in text.items():
+        m = _SLASH_DATE.match(v)
+        if not m:
+            if pd.notna(out[idx]):
+                prev = out[idx]
+            continue
+        key = (m.group(1), m.group(2), m.group(3), prev)
+        hit = resolved.get(key)
+        if hit is None:
+            a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            cands = []
+            for day, month in ((a, b), (b, a)):                    # day-first, then month-first
+                try:
+                    ts = pd.Timestamp(year=y, month=month, day=day)
+                except ValueError:
+                    continue
+                if ts < limit and ts not in cands:
+                    cands.append(ts)
+            if not cands:
+                hit = out[idx]
+            elif len(cands) == 1:
+                hit = cands[0]
+            else:                                                   # no row above yet: the log is recent, so nearest today
+                ref = prev if prev is not None else limit
+                hit = min(cands, key=lambda t: abs((t - ref).days))
+            resolved[key] = hit
+        out[idx] = hit
+        if pd.notna(hit):
+            prev = hit
+    return out
+
+
 def month_label(dts):
     lab = pd.Series("(NO DATE)", index=dts.index, dtype=object)
     valid = dts.notna()

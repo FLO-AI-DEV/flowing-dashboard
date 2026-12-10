@@ -54,6 +54,11 @@ ORDER_COLS = [
     Col("bill_status", "BILL STATUS", required=False),
     Col("bill_reason", "BILL NOT DONE REASON", required=False),
     Col("bill_time", "BILL STATUS TIME AND DATE", "BILL STATUS TIME", "BILL DATE", required=False),
+    # December 2026 tabs: one shared reason column, and who did each step
+    Col("nd_reason", "PO / BILL NOT DONE REASON", "PO/BILL NOT DONE REASON", required=False),
+    Col("po_exec", "PO EXECUTIVE", required=False),
+    Col("bill_exec", "BILLING EXECUTIVE", required=False),
+    Col("pick_by", "ORDER PICK BY", "DISPATCHED BY", required=False),
 ]
 
 
@@ -124,6 +129,7 @@ def read_order_tab(grid, tab: str):
     df["tab"] = tab
     df["channel"] = tab_channel(tab)
     df["sets_n"] = df["sets"].map(parse_qty)
+    df["pend_n"] = df["pending"].map(parse_qty)
     return df, lay
 
 
@@ -169,7 +175,7 @@ def parse_orders(tab_grids: list[tuple[str, list]]):
         if not df.empty:
             frames.append(df)
     if not frames:
-        return {"orders": pd.DataFrame(columns=[c.field for c in ORDER_COLS] + ["tab", "channel", "sets_n"]),
+        return {"orders": pd.DataFrame(columns=[c.field for c in ORDER_COLS] + ["tab", "channel", "sets_n", "pend_n", "disp_n"]),
                 "issues": issues, "tabs": used}
     d = pd.concat(frames, ignore_index=True)
     for c in [c.field for c in ORDER_COLS]:
@@ -178,23 +184,32 @@ def parse_orders(tab_grids: list[tuple[str, list]]):
     for c in ("bill_time", "po_time", "mona_time"):
         d[c] = parse_dates(d[c]).dt.normalize()
     d["month"] = month_label(d["date"])
+    d["disp_n"] = (d["sets_n"] - d["pend_n"]).clip(lower=0)
     sp = d["sales_person"].str.strip()
     d["sales_person"] = sp.where(sp != "", NO_SALES_PERSON).map(lambda v: v if v == NO_SALES_PERSON else v.title())
     d["client_key"] = d["client"].str.upper().str.replace(r"\s+", " ", regex=True)
     d["billed"] = _done(d["bill_status"])
     mona = d["mona"].str.upper()
     credit = d["channel"] == "Credit"
-    d["has_reply_step"] = credit
-    d["replied"] = (d["mona"] != "") | ~credit
+    # Mona's answer (BILL, PO or hold) is the first step for EVERY order, credit, cash and Mumbai alike, so that the sales
+    # team learns to write PO when the client pays by PO. Until she answers, nothing else about the order matters.
+    d["has_reply_step"] = True
+    d["replied"] = d["mona"] != ""
     says_bill = mona.str.contains("BILL") & ~mona.str.contains("PO")
     says_po = mona.str.contains("PO") & ~mona.str.contains("BILL")
     d["needs_po"] = says_po | (~credit & ~says_bill)
     d["po_done"] = _done(d["po_status"])
-    # Done, as the team defines it: an order that goes through a bill is done when BILL STATUS says DONE; an order that
-    # goes through a PO (CASH and MUMBAI, and CREDIT orders where Mona said PO because the client pays) is done when
-    # PO STATUS says DONE. A DONE bill always counts.
-    d["finished"] = d["billed"] | (d["po_done"] & d["needs_po"])
-    d["on_hold"] = (d["hold_reason"] != "") & ~d["finished"]
+    # Done, as the team defines it: PO STATUS says DONE or BILL STATUS says DONE, whichever way Mona answered. An order
+    # that is not done is stuck somewhere: with Mona, the PO team, the billing team or on hold.
+    d["finished"] = d["billed"] | d["po_done"]
+    # A cancelled order (CANCEL in the PO status, bill status, hold reason or the not-done reason) has nothing left to do:
+    # it leaves every waiting list and is counted on its own.
+    cancel_text = d["po_status"] + " " + d["bill_status"] + " " + d["hold_reason"] + " " + d["nd_reason"] + " " + d["po_reason"] + " " + d["bill_reason"]
+    d["cancelled"] = cancel_text.str.upper().str.contains("CANCEL") & ~d["billed"]
+    d["finished"] = d["finished"] | d["cancelled"]
+    # Not done and Mona has answered: a hold reason or a "box not okay" reason (design out of stock, upcoming design...)
+    # explains why it is stuck, so the order is parked there instead of in the plain PO or bill list.
+    d["on_hold"] = ((d["hold_reason"] != "") | (d["box_reason"] != "")) & ~d["finished"] & d["replied"]
     return {"orders": d, "issues": issues, "tabs": used}
 
 
@@ -220,15 +235,16 @@ def _stage_view(d: pd.DataFrame, today=None) -> pd.DataFrame:
     v = d.copy()
     stage = pd.Series("bill", index=v.index)
     stage[v["needs_po"] & ~v["po_done"]] = "po"
-    stage[~v["replied"]] = "reply"
     stage[v["on_hold"]] = "hold"
+    stage[~v["replied"]] = "reply"             # Mona's answer comes first: nothing else matters until she has given it
     stage[v["finished"]] = "done"
+    stage[v["cancelled"]] = "cancel"
     age = (today - v["date"]).dt.days
     v["cause"] = stage                       # what the order is really waiting for, even when it is very old
     stage[~v["finished"] & (age > OPEN_WINDOW_DAYS)] = "old"
     v["stage"] = stage
     v["waiting"] = stage.map(lambda s: STAGE[s].waiting if s in STAGE else HOLD_LABEL if s == "hold"
-                             else OLD_LABEL if s == "old" else DONE_LABEL)
+                             else OLD_LABEL if s == "old" else "Cancelled" if s == "cancel" else DONE_LABEL)
     v["owner"] = [STAGE[s].owner if s in STAGE else (sp if s == "hold" else STAGE["bill"].owner if s == "old" else "")
                   for s, sp in zip(stage, v["sales_person"])]
     v["days_open"] = (today - v["date"]).dt.days.fillna(0).clip(lower=0).astype(int)
@@ -238,10 +254,10 @@ def _stage_view(d: pd.DataFrame, today=None) -> pd.DataFrame:
     state[stage.isin(list(STAGE)) & (v["days_open"] == v["deadline"])] = "due"
     state[stage.isin(list(STAGE)) & (v["days_open"] > v["deadline"])] = "late"
     state[stage == "hold"] = "hold"
-    state[stage == "done"] = "done"
+    state[stage.isin(["done", "cancel"])] = "done"
     state[stage == "old"] = "old"
     v["state"] = state
-    v["reason"] = [(r[STAGE[s].reason_field] if s in STAGE else r["hold_reason"] if s == "hold" else "")
+    v["reason"] = [((r[STAGE[s].reason_field] or r["nd_reason"]) if s in STAGE else (r["hold_reason"] or r["box_reason"]) if s == "hold" else "")
                    for s, (_, r) in zip(stage, v.iterrows())]
     v["bill_days"] = (v["bill_time"] - v["date"]).dt.days.where(v["billed"])
     v["po_days"] = (v["po_time"] - v["date"]).dt.days.where(v["po_done"])
@@ -271,7 +287,7 @@ def options(data) -> dict:
     months = sorted([m for m in d["month"].unique() if m != "(NO DATE)"], key=month_sort_key)
     return {"month": months, "channel": sorted(d["channel"].unique().tolist()),
             "sales_person": sorted(d["sales_person"].unique().tolist()),
-            "stage": [s.waiting for s in STAGES] + [HOLD_LABEL, OLD_LABEL, DONE_LABEL]}
+            "stage": [s.waiting for s in STAGES] + [HOLD_LABEL, OLD_LABEL, DONE_LABEL, "Cancelled"]}
 
 
 def _filter(v: pd.DataFrame, f: dict) -> pd.DataFrame:
@@ -339,7 +355,7 @@ CAUSE_LABEL = {"reply": "Mona hasn't replied", "po": "PO not done", "bill": "Bil
 def daily_close(v: pd.DataFrame, today, after_cutoff: bool) -> dict:
     """The team's own check, in the sheet's own words: of today's orders, how many are DONE (see `finished`); and what is
     left over from earlier days. For every order not done, the first thing missing in the sheet says what is wrong."""
-    mine = v[v["state"] != "old"]
+    mine = v[(v["state"] != "old") & ~v["cancelled"]]
     day = mine[mine["date"] == today]
     back = mine[(mine["date"] < today) & ~mine["finished"]]
     pending = day[~day["finished"]]
@@ -440,7 +456,7 @@ def home_dashboard(data, f: dict, today=None, now_hour=None) -> dict:
     pipeline.append({"key": "old", "label": f"{OLD_LABEL} (over {OPEN_WINDOW_DAYS} days)", "owner": STAGE["bill"].owner,
                      "count": int((open_all["stage"] == "old").sum()), "late": 0})
     pipeline.append({"key": "done", "label": f"{DONE_LABEL} this month", "owner": "",
-                     "count": int(month["finished"].sum()), "late": 0})
+                     "count": int((month["finished"] & ~month["cancelled"]).sum()), "late": 0})
     channels = [{"channel": ch, "orders": len(g), "sets": int(g["sets_n"].sum())}
                 for ch, g in month.groupby("channel")]
     close = daily_close(scoped, today, after_cutoff)
@@ -462,7 +478,8 @@ def orders_dashboard(data, f: dict, today=None) -> dict:
     if f.get("days"):                       # placed in the last N days (today counts as day 0)
         show = show[show["days_open"] < int(f["days"])]
     show = show.sort_values("date", ascending=(f.get("order") == "oldest"), kind="stable")   # newest first unless asked
-    status = show.apply(lambda r: f"{r['days_late']} day{'s' if r['days_late'] != 1 else ''} late" if r["state"] == "late"
+    status = show.apply(lambda r: "cancelled" if r["stage"] == "cancel"
+                        else f"{r['days_late']} day{'s' if r['days_late'] != 1 else ''} late" if r["state"] == "late"
                         else {"due": "due today", "hold": "on hold", "done": "billed",
                               "old": "never marked billed"}.get(r["state"], "on time"), axis=1) \
         if len(show) else pd.Series(dtype=str)
@@ -510,6 +527,193 @@ def team_dashboard(data, f: dict, today=None) -> dict:
                             rates={"On time %": {"good": 80, "mid": 60}}),
             "fixes": table(fixes, sort=False, title="Rows to complete in the sheet"),
             "options": options(data)}
+
+
+# ----------------------------------------------------------------------------------------------- performance (KRA)
+# Monthly targets per sales person: (orders, sets, sets per day). Copied from the "KRA_Targets" tab of NEW ORDERSHEET-2026-27
+# (Dec 2026). That tab is not in the data mirror; when targets change, change them here.
+KRA_TARGETS = {
+    "piyush": (425, 4244, 163), "sameer": (462, 4610, 177), "preeti": (190, 1891, 73), "kamal": (270, 2696, 104),
+    "soniya": (100, 1000, 38), "anwar": (132, 1315, 51), "asif": (221, 2205, 85), "sandeep": (130, 1291, 50),
+    "shahid": (180, 1799, 69), "sapna": (216, 2154, 83), "dev": (211, 2106, 81), "fasial": (217, 2166, 83),
+    "boss": (273, 2726, 105), "luv": (85, 842, 32), "saeed": (50, 496, 19), "hemant": (26, 257, 10),
+    "neha aunty": (9, 92, 4),
+}
+PERF_PERIODS = {"today": "Today", "week": "Last 7 days", "month": "This month"}
+CUTOFF = (17, 30)           # the 5:30 PM close the order sheet tracks
+
+
+def perf_window(period: str, today) -> tuple[pd.Timestamp, pd.Timestamp, str]:
+    today = pd.Timestamp(today).normalize()
+    key = period if period in PERF_PERIODS else "week"
+    start = {"today": today, "week": today - pd.Timedelta(days=6), "month": today.replace(day=1)}[key]
+    return start, today, key
+
+
+def _after_cutoff(ts: str) -> str:
+    m = re.search(r"(\d{1,2}):(\d{2})", str(ts))
+    if not m:
+        return "No timestamp"
+    return "After 5:30 PM" if (int(m.group(1)), int(m.group(2))) > CUTOFF else "Before 5:30 PM"
+
+
+def _why_pending(r) -> str:
+    box = str(r["box_reason"]).upper()
+    if r["hold_reason"]:
+        return "On hold"
+    if "OUT OF STOCK" in box:
+        return "Design out of stock"
+    if "UPCOMING" in box:
+        return "Upcoming design"
+    return "Waiting for PO" if r["needs_po"] else "Waiting for bill"
+
+
+def performance_dashboard(data, f: dict, today=None) -> dict:
+    """The order sheet's own KPI page (DEC KPI Dashboard) for the Orders tab, and the one place that says what is holding
+    orders up. Every card is "done of total" with what is left, and tapping it lists those orders. A cancelled order is
+    not waiting for anything: it has its own card. PO and bill are separate steps with separate people."""
+    today = pd.Timestamp(today).normalize() if today is not None else today_ist().normalize()
+    start, end, key = perf_window(f.get("period", ""), today)
+    v = stage_view(data["orders"], today)
+    channels = f.get("channel") or []
+    w = v[(v["date"] >= start) & (v["date"] <= end)]
+    if channels:
+        w = w[w["channel"].isin(channels)]
+    days = (end - start).days + 1
+    live = w[~w["cancelled"]]
+    answered = w["replied"]
+    sheet_done = w["billed"] | w["po_done"] | w["cancelled"]       # the KPI page: done = PO DONE or BILL DONE (and a cancel is closed)
+    open_after = w[answered & ~sheet_done]
+    box = open_after["box_reason"].str.upper()
+    n_hold = int((open_after["hold_reason"] != "").sum())
+    n_oos = int(box.str.contains("OUT OF STOCK").sum())
+    n_up = int(box.str.contains("UPCOMING").sum())
+    sets, pend = int(live["sets_n"].sum()), int(live["pend_n"].sum())
+    stage = live["stage"]
+    # Mona's step belongs to CREDIT orders only
+    credit = live[live["has_reply_step"]]
+    mona_done = int((credit["mona"] != "").sum())
+    mona_left = int((stage == "reply").sum())            # waiting for her right now (an order already billed without her reply is not waiting)
+    po_done, po_left = int(live["po_done"].sum()), int((stage == "po").sum())
+    bill_done, bill_left = int(live["billed"].sum()), int((stage == "bill").sum())
+
+    def tone(left, bad_over=0):
+        return "good" if left == 0 else "bad" if left > bad_over else "warn"
+
+    cards = [
+        {"id": "orders", "label": "Total orders", "value": len(live), "hint": f"{sets:,} sets ordered", "pick": "all"},
+        {"id": "pending_sets", "label": "Pending sets", "value": pend, "of": sets,
+         "hint": f"{max(sets - pend, 0):,} of {sets:,} sets sent", "tone": "warn" if pend else "good", "pick": "sets_pending", "list": "Orders with sets still to send"},
+        {"id": "mona", "label": "Mona replied", "value": mona_done, "of": mona_done + mona_left, "left": mona_left,
+         "hint": f"{mona_left} not replied", "tone": tone(mona_left), "pick": "reply_left", "cause": "reply", "list": "Mona has not replied"},
+        {"id": "po", "label": "POs done", "value": po_done, "of": po_done + po_left, "left": po_left,
+         "hint": f"{po_left} PO to do", "tone": tone(po_left), "pick": "po_left", "cause": "po", "list": "PO still to do"},
+        {"id": "bill", "label": "Bills done", "value": bill_done, "of": bill_done + bill_left, "left": bill_left,
+         "hint": f"{bill_left} bill to do", "tone": tone(bill_left), "pick": "bill_left", "cause": "bill", "list": "Bill still to do"},
+        {"id": "hold", "label": "On hold after reply", "value": n_hold, "hint": "hold reason given, PO and bill not done",
+         "tone": "bad" if n_hold else "good", "pick": "hold", "cause": "hold"},
+        {"id": "oos", "label": "Design out of stock", "value": n_oos, "hint": "box not okay, PO and bill not done",
+         "tone": "bad" if n_oos else "good", "pick": "oos"},
+        {"id": "upcoming", "label": "Upcoming design", "value": n_up, "hint": "box not okay, PO and bill not done",
+         "tone": "warn" if n_up else "good", "pick": "upcoming"},
+        {"id": "no_mona", "label": "Done without Mona's reply", "value": int((live["finished"] & (live["mona"] == "")).sum()),
+         "hint": "PO or bill done, but Mona never answered", "tone": "warn", "pick": "no_mona"},
+        {"id": "cancelled", "label": "Cancelled", "value": int(w["cancelled"].sum()), "hint": "closed, not waiting for anything", "pick": "cancelled"},
+    ]
+    # one row per sales person
+    rows = []
+    for who, g in live.groupby("sales_person"):
+        tgt = KRA_TARGETS.get(who.lower())
+        goal = (tgt[1] if key == "month" else tgt[2] * days) if tgt else None
+        gb = g[g["state"] != "old"]
+        rows.append({
+            "Sales person": who, "Orders": len(g), "Sets ordered": int(g["sets_n"].sum()),
+            "Sets sent": int(g["disp_n"].sum()), "Sets pending": int(g["pend_n"].sum()),
+            "Mona replied": int((g["mona"] != "").sum()), "Mona pending": int((g["stage"] == "reply").sum()),
+            "PO done": int(g["po_done"].sum()), "PO pending": int((gb["stage"] == "po").sum()),
+            "Bill done": int(g["billed"].sum()), "Bill pending": int((gb["stage"] == "bill").sum()),
+            "On hold": int((gb["stage"] == "hold").sum()),
+            "Target %": round(100 * float(g["sets_n"].sum()) / goal, 1) if goal else None})
+    sales = pd.DataFrame(rows).sort_values("Orders", ascending=False) if rows else pd.DataFrame()
+    if len(sales):
+        tot = {c: int(sales[c].sum()) for c in sales.columns if c not in ("Sales person", "Target %")}
+        sales = sales.reset_index(drop=True)
+        sales.loc[len(sales)] = {"Sales person": "TOTAL", **tot, "Target %": float("nan")}
+    # every order of the period, oldest first, tagged by the cards it belongs to
+    ow = w.sort_values(["date", "timestamp"], kind="stable")
+    tags, why = [], []
+    for idx, r in ow.iterrows():
+        b = str(r["box_reason"]).upper()
+        t = []
+        if r["cancelled"]:
+            t.append("cancelled")
+        else:
+            t.append("all")
+            if r["pend_n"] > 0:
+                t.append("sets_pending")
+            st = r["stage"]
+            if st in ("reply", "po", "bill", "hold"):
+                t.append("waiting")
+            if st in ("reply", "po", "bill"):
+                t.append(f"{st}_left")
+            if r["finished"] and r["mona"] == "":
+                t.append("no_mona")                 # done, but nobody wrote BILL / PO / hold first
+            if r["replied"] and not (r["billed"] or r["po_done"]):
+                if r["hold_reason"]:
+                    t.append("hold")
+                if "OUT OF STOCK" in b:
+                    t.append("oos")
+                if "UPCOMING" in b:
+                    t.append("upcoming")
+        tags.append(t)
+        why.append("Cancelled" if r["cancelled"] else ("Done" + (", Mona did not reply" if r["mona"] == "" else "") + (", sets still to send" if r["pend_n"] > 0 else "")) if r["finished"] else
+                   "Waiting for Mona" if r["stage"] == "reply" else       # nothing else matters until she answers
+                   ("On hold" if r["hold_reason"] else str(r["box_reason"]).capitalize()) if r["stage"] == "hold" else
+                   {"reply": "Waiting for Mona", "po": "Waiting for PO", "bill": "Waiting for bill"}.get(r["stage"], ""))
+    lst = pd.DataFrame({
+        "Order date": ow["date"].dt.strftime("%d %b"), "Sale type": ow["channel"], "Client": ow["client"],
+        "Sales person": ow["sales_person"], "Sets": ow["sets_n"].astype(int), "Sets pending": ow["pend_n"].astype(int),
+        "5:30 PM cutoff": ow["timestamp"].map(_after_cutoff), "Mona said": ow["mona"], "Status": why,
+        "Hold reason": ow["hold_reason"], "Box reason": ow["box_reason"],
+        "Not done reason": [r["nd_reason"] or r["po_reason"] or r["bill_reason"] for _, r in ow.iterrows()],
+    }) if len(ow) else pd.DataFrame()
+    for c in ("Hold reason", "Box reason", "Not done reason"):        # empty columns carry nothing
+        if c in lst and not (lst[c].astype(str).str.strip() != "").any():
+            lst = lst.drop(columns=c)
+    # who did the work
+    def by(col, done_col, label, what):
+        """Who did the step. The sheet only writes the name when the step is done, so this is work done, not work waiting."""
+        g = live[(live[col] != "") & live[done_col]]
+        if g.empty:
+            return pd.DataFrame()
+        out = g.groupby(col).agg(**{what: (col, "size"), "Sets": ("sets_n", "sum")}).reset_index()
+        out["Share %"] = (100 * out[what] / out[what].sum()).round(0)
+        out["Sets"] = out["Sets"].astype(int)
+        return out.rename(columns={col: label}).sort_values(what, ascending=False)
+    po_ex = by("po_exec", "po_done", "PO executive", "POs done")
+    bill_ex = by("bill_exec", "billed", "Billing executive", "Bills done")
+    pk = live[live["pick_by"] != ""]
+    pick = pk.groupby("pick_by").agg(**{"Orders handled": ("pick_by", "size"), "Sets ordered": ("sets_n", "sum"),
+                                         "Sets sent": ("disp_n", "sum"), "Sets pending": ("pend_n", "sum")}).reset_index() \
+        .rename(columns={"pick_by": "Order picker"}).sort_values("Orders handled", ascending=False) if len(pk) else pd.DataFrame()
+    for c in ("Sets ordered", "Sets sent", "Sets pending"):
+        if c in pick:
+            pick[c] = pick[c].astype(int)
+    lst_tbl = table(lst, fmt={c: "text" for c in lst.columns if c not in ("Sets", "Sets pending")}, sort=False, title="Orders")
+    lst_tbl["tags"] = tags
+    return {
+        "title": "Performance", "period": key, "periods": [{"key": k, "label": lab} for k, lab in PERF_PERIODS.items()],
+        "window": {"start": start.strftime("%d %b"), "end": end.strftime("%d %b %Y"), "days": days},
+        "cards": cards,
+        "sales": table(sales, fmt={"Sales person": "text", "Target %": "pct"}, sort=False, title="Sales person KRA",
+                       rates={"Target %": {"good": 80, "mid": 50}},
+                       note="Target % = sets ordered against the daily sets target for the period (the monthly target for This month)."),
+        "orders": lst_tbl,
+        "po_exec": table(po_ex, fmt={"PO executive": "text", "Share %": "pct"}, sort=False, title="PO executives"),
+        "bill_exec": table(bill_ex, fmt={"Billing executive": "text", "Share %": "pct"}, sort=False, title="Billing executives"),
+        "pickers": table(pick, fmt={"Order picker": "text"}, sort=False, title="Order pickers (maal nikala)"),
+        "options": options(data),
+    }
 
 
 def clients_dashboard(data, f: dict, today=None) -> dict:

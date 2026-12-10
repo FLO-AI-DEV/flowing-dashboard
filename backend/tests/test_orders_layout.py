@@ -86,14 +86,15 @@ def test_apr_cash_heading_typed_over():
 
 
 def test_channel_flows():
-    """Cash orders go straight to PO (no Mona); credit orders wait for Mona first."""
+    """Every order, cash included, waits for Mona first; once she writes PO a cash order goes to the PO team."""
     d = o.parse_orders([("NOV CREDIT SALE", NOV_CREDIT + [
         ["4", "19/11/2026", "", "Waiting Mona", "WHATSAPP", "preeti", "", "", "", "", "2"]]),
         ("NOV CASH SALE", NOV_CASH + [
-            ["2", "18/11/2026", "", "Waiting PO", "WHATSAPP", "piyush", "", "", "", "", "1"],
+            ["1", "18/11/2026", "", "Cash waiting Mona", "WHATSAPP", "piyush", "", "", "", "", "1"],
+            ["2", "18/11/2026", "", "Waiting PO", "WHATSAPP", "piyush", "", "PO", "", "", "1"],
             ["3", "18/11/2026", "", "PO done", "WHATSAPP", "piyush", "", "", "", "", "1", "", "", "DONE", "", "19/11/2026"]])])
     v = o.stage_view(d["orders"], date(2026, 11, 20)).set_index("client")
-    assert v.loc["Waiting Mona", "stage"] == "reply"
+    assert v.loc["Waiting Mona", "stage"] == "reply" and v.loc["Cash waiting Mona", "stage"] == "reply"
     assert v.loc["Waiting PO", ["stage", "owner"]].tolist() == ["po", "PO team"]
     assert v.loc["PO done", "stage"] == "done"                   # cash orders are done when PO is DONE
     assert v.loc["Shree retails jodhpur", "stage"] == "done"     # cash tab: PO DONE
@@ -168,7 +169,7 @@ def test_cause_rows_have_only_the_relevant_columns():
 
 
 def test_credit_order_paid_via_po_is_done_at_po_done_and_cause_filters_by_period():
-    """Credit order where Mona said PO (the client pays): PO DONE means the order is done. Mona said BILL: still needs the bill."""
+    """An order is done when PO STATUS or BILL STATUS says DONE, whatever Mona answered."""
     rows = NOV_CREDIT + [
         ["7", "20/11/2026", "", "Pays via po", "WHATSAPP", "dev", "", "PO", "20/11/2026", "", "2", "", "", "DONE", "", "20/11/2026"],
         ["8", "20/11/2026", "", "Needs bill", "WHATSAPP", "dev", "", "BILL", "20/11/2026", "", "2", "", "", "DONE", "", "20/11/2026"],
@@ -177,7 +178,7 @@ def test_credit_order_paid_via_po_is_done_at_po_done_and_cause_filters_by_period
     d = o.parse_orders([("NOV CREDIT SALE", rows)])
     v = o.stage_view(d["orders"], date(2026, 11, 20)).set_index("client")
     assert v.loc["Pays via po", "stage"] == "done"
-    assert v.loc["Needs bill", "stage"] == "bill"
+    assert v.loc["Needs bill", "stage"] == "done"
     every = o.cause_dashboard(d, "reply", date(2026, 11, 20))
     today = o.cause_dashboard(d, "reply", date(2026, 11, 20), period="today")
     assert every["count"] == today["total"] > today["count"] == 1

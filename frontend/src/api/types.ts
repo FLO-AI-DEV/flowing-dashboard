@@ -153,6 +153,33 @@ export interface OrdersData extends Envelope {
   options: Options;
 }
 
+export interface PerfCard {
+  id: string;
+  label: string;
+  value: number;
+  of?: number;
+  left?: number;
+  hint?: string;
+  tone?: Tone3;
+  pick: string;
+  cause?: string;
+  list?: string;
+}
+
+export interface PerformanceData extends Envelope {
+  title: string;
+  period: string;
+  periods: { key: string; label: string }[];
+  window: { start: string; end: string; days: number };
+  cards: PerfCard[];
+  sales: TableData;
+  orders: TableData & { tags: string[][] };
+  po_exec: TableData;
+  bill_exec: TableData;
+  pickers: TableData;
+  options: Options;
+}
+
 export interface TeamData extends Envelope {
   title: string;
   sales: TableData;

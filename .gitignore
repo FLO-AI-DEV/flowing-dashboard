@@ -49,3 +49,6 @@ graphify-out/cost.json
 
 # Source logo PDFs (the site uses the PNGs cut from them in frontend/public/brand/labels)
 logos/
+
+# Internal report, kept out of the repo
+docs/Flo-Wing_Data_Sources_Report.pdf
