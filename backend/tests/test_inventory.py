@@ -153,7 +153,9 @@ def test_dashboard_shapes_and_filters(data):
     assert one["loaded"]["shown"] == 1 and one["ops"]["kpis"][0]["value"] == 15
     assert one["ops"]["flow"]["categories"] == ["Nov 26"]                 # month chart follows the vendor filter
     assert one["ops"]["flow"]["series"][0]["values"] == [15.0]
-    assert one["options"] == out["options"]                  # choices always come from everything
+    assert one["options"]["vendor"] == out["options"]["vendor"]          # a box never narrows by its own choice
+    assert one["options"]["outfit"] == ["Co-ord set"]                    # the other boxes offer only what that vendor has
+    assert one["options"]["month"] == out["options"]["month"]
 
     none = inv.inventory_dashboard(data, {"vendor": ["Nobody"]}, inv.stuck_options(None, None, None), photo)
     assert none["notices"] and none["loaded"]["shown"] == 0

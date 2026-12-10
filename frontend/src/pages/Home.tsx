@@ -1,10 +1,9 @@
 import { ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useDashboard, useStatus } from "../api/hooks";
+import { useDashboard } from "../api/hooks";
 import type { Action, BillsData, EnquiriesData, HomeData, PoOverview, PoTrackerData, PurchaseData } from "../api/types";
 import { fmtKpi } from "../lib/format";
-import { DataFlow, type FlowOut } from "../components/DataFlow";
 import { Notices, Panel } from "../components/ui";
 import { PageHead, PageState } from "./common";
 
@@ -52,27 +51,59 @@ function actionLink(a: Action): string {
     q.set("owner", a.who);
     return `/payments?${q}`;
   }
+  if (a.stage === "Enquiries") return "/enquiries";
   if (a.stage === "Sales") q.set("sales_person", a.who);
   else q.set("stage", a.stage);
   return `/orders?${q}`;
 }
 
-/** One line per person who must act, worst first. Green lines confirm a stage owner is clear. */
-function ActionList({ items }: { items: Action[] }) {
+const AREA = (a: Action) => (a.stage === "Payments" ? "SO follow-up" : a.stage === "Enquiries" ? "Enquiries" : "Orders");
+const SHOWN = 5;
+
+function ActionLine({ a }: { a: Action }) {
   return (
-    <ul className="actions">
-      {items.map((a, i) => (
-        <li key={`${a.who}-${a.stage}-${i}`}>
-          <Link to={actionLink(a)} className={`action ${a.tone}`}>
-            <span className="dot" aria-label={a.tone === "bad" ? "Late" : a.tone === "warn" ? "Needs a look" : "On time"} />
-            <span className="who">{a.who}</span>
-            <span className="what">{a.what}</span>
-            <span className="old">{a.oldest_days > 0 && a.tone !== "good" ? `oldest ${a.oldest_days} days` : ""}</span>
-            <ChevronRight aria-hidden="true" />
-          </Link>
-        </li>
-      ))}
-    </ul>
+    <li>
+      <Link to={actionLink(a)} className={`action ${a.tone}`}>
+        <span className="dot" aria-label={a.tone === "bad" ? "Late" : a.tone === "warn" ? "Needs a look" : "On time"} />
+        <span className="who">{a.who}</span>
+        <span className="what">{a.what}</span>
+        <span className="old">{a.oldest_days > 0 && a.tone !== "good" ? `oldest ${a.oldest_days} days` : ""}</span>
+        <ChevronRight aria-hidden="true" />
+      </Link>
+    </li>
+  );
+}
+
+/** Who must act, grouped by area (worst area first), five lines each; the rest sit behind "Show all". Green lines
+ *  confirm a stage owner is clear. */
+function ActionList({ items }: { items: Action[] }) {
+  const [all, setAll] = useState<Record<string, boolean>>({});
+  const rank = { bad: 0, warn: 1, good: 2 } as const;
+  const areas = new Map<string, Action[]>();
+  for (const a of items) areas.set(AREA(a), [...(areas.get(AREA(a)) ?? []), a]);
+  const order = [...areas.entries()].sort((x, y) => Math.min(...x[1].map((a) => rank[a.tone])) - Math.min(...y[1].map((a) => rank[a.tone])));
+  return (
+    <div className="action-areas">
+      {order.map(([area, rows]) => {
+        const need = rows.filter((a) => a.tone !== "good").length;
+        const shown = all[area] ? rows : rows.slice(0, SHOWN);
+        return (
+          <section key={area}>
+            <h3 className="action-area">
+              {area} <span>{need === 0 ? "all clear" : `${need} to act on`}</span>
+            </h3>
+            <ul className="actions">
+              {shown.map((a, i) => <ActionLine key={`${a.who}-${a.stage}-${i}`} a={a} />)}
+            </ul>
+            {rows.length > SHOWN && (
+              <button type="button" className="show-all" onClick={() => setAll({ ...all, [area]: !all[area] })}>
+                {all[area] ? "Show fewer" : `Show all ${rows.length}`}
+              </button>
+            )}
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
@@ -83,12 +114,6 @@ export default function Home() {
   const pot = useDashboard<PoTrackerData>("/po-tracker", {});
   const bills = useDashboard<BillsData>("/bills-no-po", {});
   const buy = useDashboard<PurchaseData>("/purchase", {});
-  const status = useStatus();
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 5000);
-    return () => clearInterval(t);
-  }, []);
   return (
     <div className="page">
       <PageState q={q}>
@@ -100,6 +125,8 @@ export default function Home() {
           const late7 = Number(pk("late")?.value ?? 0);
           const ek = (id: string) => enq.data?.kpis.find((k) => k.id === id);
           const notPicked = Number(ek("notpicked")?.value ?? 0);
+          const oldEnq = Number(ek("old")?.value ?? 0);
+          const noFollow = Number(ek("nofollow")?.value ?? 0);
           return (
             <>
               <PageHead title="Today" lede="Every sheet at a glance. Tap a card to see what is behind it." meta={d.meta} />
@@ -139,12 +166,12 @@ export default function Home() {
                     dept="CRM"
                     title="Enquiries"
                     to="/enquiries"
-                    tone={notPicked > 0 ? "warn" : "good"}
-                    line={notPicked > 0 ? `${notPicked} not picked up yet` : "Every recent enquiry is picked up"}
+                    tone={oldEnq > 0 ? "bad" : notPicked > 0 ? "warn" : "good"}
+                    line={notPicked + oldEnq > 0 ? [notPicked > 0 ? `${notPicked} not picked up` : "", oldEnq > 0 ? `${oldEnq} open over 30 days` : ""].filter(Boolean).join(" · ") : "Every enquiry is picked up"}
                     stats={[
                       { label: "Today", value: kv(ek("today") as never) },
                       { label: "Open now", value: kv(ek("open") as never) },
-                      { label: "Older than 30 days", value: kv(ek("old") as never) },
+                      { label: "No follow-up written", value: String(noFollow) },
                     ]}
                   />
                 )}
@@ -202,17 +229,7 @@ export default function Home() {
                   );
                 })()}
               </div>
-              <div className="home-flow">
-                <DataFlow
-                  sources={status.data?.sources}
-                  now={now}
-                  outputs={d.actions
-                    .filter((a) => a.tone !== "good")
-                    .slice(0, 5)
-                    .map((a): FlowOut => ({ label: a.who, value: a.what, to: actionLink(a), hot: a.tone === "bad" }))}
-                />
-              </div>
-              <Panel title="Needs action" sub="Who must act, worst first. Tap a line to see the orders behind it.">
+              <Panel title="Needs action" sub="Who must act, by area. Tap a line to see what is behind it.">
                 <ActionList items={d.actions} />
               </Panel>
             </>

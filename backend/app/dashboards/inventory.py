@@ -306,10 +306,13 @@ def month_options(d: pd.DataFrame, m: pd.DataFrame | None = None) -> list[str]:
     return [seen[k] for k in sorted(seen)]
 
 
-def options(d: pd.DataFrame, m: pd.DataFrame | None = None) -> dict:
+def options(d: pd.DataFrame, m: pd.DataFrame | None = None, f: dict | None = None) -> dict:
+    """What can be picked in each box: the values among the designs the OTHER boxes leave (a box never narrows by its own
+    choice, and a value already chosen stays in its list). Months stay the full list."""
     out = {}
     for key, col, _label in FILTERS:
-        vals = set(d[col].dropna().astype(str)) - {""}
+        rest = {k: v for k, v in (f or {}).items() if k != key}
+        vals = (set(apply_filters(d, rest)[col].dropna().astype(str)) | {v for v in (f or {}).get(key, []) if v}) - {""}
         out[key] = [v for v in BAND_ORDER if v in vals] if key == "band" else sorted(vals, key=str.lower)
     out["month"] = month_options(d, m)
     return out
@@ -714,7 +717,7 @@ def inventory_dashboard(data: dict, filters: dict | None, stuck: dict, photo) ->
     fab_known = float((d_all["fabric"] != NO_FABRIC).mean() * 100)
     loaded = {"designs": len(d_all), "shown": len(d), "in_stock": int((d_all["left"] > 0).sum()),
               "fabric_known_pct": round(fab_known), "as_of": data["today"].strftime("%d %b %Y")}
-    return base | {"loaded": loaded, "options": options(d_all, data["months"]), "notices": notices,
+    return base | {"loaded": loaded, "options": options(d_all, data["months"], filters), "notices": notices,
                    "month": month_report(data["months"], filters or {}),
                    "ops": _operations(d, data["months"], data["masters"], filters or {}, photo),
                    "mgmt": _management(d, data["months"], filters or {}, stuck, photo)}

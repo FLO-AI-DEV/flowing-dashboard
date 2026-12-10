@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .config import SHEET_REGISTRY, get_settings
-from .core import FY_LABEL, FY_MONTH_LABELS, MONTHNO_TO_LABEL, now_ist
+from .core import FY_LABEL, FY_MONTH_LABELS, MONTHNO_TO_LABEL, now_ist, today_ist
 from .assistant import Assistant
 from .assistant import glossary
 from .assistant import merch
@@ -232,19 +232,23 @@ def _orders():
 def home(month: Multi = [], channel: Multi = [], sales_person: Multi = []):
     """Four numbers, where orders are waiting, and who must act — the owner's one screen."""
     store = get_store()
-    both = store.datasets(["orders", "payments"])
-    ds, pds = both["orders"], both["payments"]
+    both = store.datasets(["orders", "payments", "enquiries"])
+    ds, pds, eds = both["orders"], both["payments"], both["enquiries"]
     d = _need(ds)
     f = {"month": _clean(month), "channel": _clean(channel), "sales_person": _clean(sales_person)}
     body = ords.home_dashboard(d, f)
-    if pds.data is not None:      # payments joins the "Needs action" list; Today still works if that sheet is down
-        rank = {"bad": 0, "warn": 1, "good": 2}
-        body["actions"] = sorted(body["actions"] + pays.po_actions(pds.data),
-                                 key=lambda r: (rank[r["tone"]], -r["late"], -r["oldest_days"]))
+    extra, used = [], [ds]
+    if eds.data is not None:      # customer care and payments join "Needs action"; Today still works if either sheet is down
+        extra += enqs.enquiry_actions(eds.data)
+    if pds.data is not None:
+        extra += pays.po_actions(pds.data)
         body["notices"] = body["notices"] + [n for n in pds.data.get("issues", []) if n["kind"] != "info"]
-        return _envelope(body, ds, pds)
-    body["notices"] = body["notices"] + [{"kind": "warning", "text": f"Payment follow-up not loaded: {pds.error}"}]
-    return _envelope(body, ds)
+        used.append(pds)
+    else:
+        body["notices"] = body["notices"] + [{"kind": "warning", "text": f"Payment follow-up not loaded: {pds.error}"}]
+    rank = {"bad": 0, "warn": 1, "good": 2}
+    body["actions"] = sorted(body["actions"] + extra, key=lambda r: (rank[r["tone"]], -r["late"], -r["oldest_days"]))
+    return _envelope(body, *used)
 
 
 def _po(window: str):
@@ -519,20 +523,12 @@ def enquiries():
     return _envelope(enqs.home_dashboard(d), ds)
 
 
-@app.get("/api/enquiries/categories", dependencies=[Depends(require_auth)])
-def enquiry_categories():
-    """For each enquiry tab, a column of categories (the team's own, else a best guess) to paste into the sheet."""
-    ds = get_store().dataset("enquiries")
-    _need(ds)
-    sid = SHEET_REGISTRY["enquiries"]["id"]
-    out = []
-    for tab, label in enqs.TABS:
-        grid = get_store().grid(sid, tab).value
-        try:
-            out.append({"label": label, **enqs.suggest_column(grid, tab)})
-        except Exception:
-            continue
-    return _envelope({"tabs": out}, ds)
+@app.get("/api/enquiries/performance", dependencies=[Depends(require_auth)])
+def enquiries_performance(period: str = "today"):
+    """The Enquiries page: done-of-total cards, the list behind each, one line per sheet tab and per topic."""
+    d, ds = _enquiries()
+    return _envelope(_memo("enq_perf", (ds,), [period, str(today_ist().date())], lambda: enqs.performance_dashboard(d, period)), ds)
+
 
 
 @app.get("/api/enquiries/cause/{key}", dependencies=[Depends(require_auth)])

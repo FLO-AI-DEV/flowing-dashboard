@@ -271,3 +271,11 @@ def test_mirror_header_reads_the_timestamp_column_not_the_first_note_column():
     o = d["orders"].iloc[0]
     assert o["created"] == pd.Timestamp("2026-12-08")        # 8 Dec (month-first), not the note and not 12 Aug
     assert o["owner"] == "Kiran" and o["days_pending"] == 2
+
+
+def test_not_received_in_a_note_does_not_mean_paid():
+    """"msg drop call not received" is a missed call, not a payment: it must not flag the PO as paid."""
+    assert not pm.says_paid("msg drop call not received")
+    assert not pm.says_paid("csll not received")
+    assert not pm.says_paid("payment not done yet")
+    assert pm.says_paid("payment done") and pm.says_paid("PAID") and pm.says_paid("amount received")

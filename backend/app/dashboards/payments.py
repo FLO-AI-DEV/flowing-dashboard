@@ -75,6 +75,12 @@ _RANK = {"past_limit": 0, "overdue": 1, "due_soon": 2, "not_sent": 3, "on_track"
 _STAMP = re.compile(r"[—–-]{1,2}\s*(\d{1,2}/\d{1,2}/\d{4}\s+\d{1,2}:\d{2}(?::\d{2})?\s*[APap][Mm])")
 RECEIVED_WORDS = ("RECIEVED", "RECEIVED", "DONE", "PAID")
 PAID_NOTE = re.compile(r"\b(PAYMENT\s+DONE|DONE|PAID|RECEIVED|RECIEVED)\b", re.I)
+NOT_PAID = re.compile(r"\b(NOT|NO|NAHI|NAHIN|NHI)\s+(YET\s+)?(PAYMENT\s+)?(DONE|PAID|RECEIVED|RECIEVED|RCVD)\b", re.I)
+
+
+def says_paid(note: str) -> bool:
+    """A note that says the client has paid. "call not received" or "payment not done" say the opposite."""
+    return bool(PAID_NOTE.search(NOT_PAID.sub(" ", note or "")))
 
 
 def status_column(header) -> str:
@@ -217,7 +223,7 @@ def parse_payments(grid, tab: str = TAB, today=None) -> dict:
     d["last_touch"] = d["chase_notes"].map(lambda ns: max((ts for _, ts in ns), default=pd.NaT))
     d["last_note"] = d["real_notes"].map(lambda ns: max(ns, key=lambda n: n[1])[0] if ns else "")
     d["paid_at"] = d["real_notes"].map(
-        lambda ns: min((ts for t, ts in ns if PAID_NOTE.search(t)), default=pd.NaT))
+        lambda ns: min((ts for t, ts in ns if says_paid(t)), default=pd.NaT))
     st = d["status"].str.upper()
     d["state"] = "pending"
     d.loc[st.str.contains("CANCEL"), "state"] = "cancelled"

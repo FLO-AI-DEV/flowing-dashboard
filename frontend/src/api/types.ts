@@ -163,6 +163,7 @@ export interface PerfCard {
   tone?: Tone3;
   pick: string;
   cause?: string;
+  group?: string;
   list?: string;
 }
 
@@ -264,10 +265,17 @@ export interface EnquiriesData extends Envelope {
   auto_categorised: number;
   notices: Notice[];
 }
-export interface EnquiryCategories extends Envelope {
-  tabs: { label: string; tab: string; first_row: number; column: string | null; values: string[] }[];
+export interface EnquiryPerformance extends Envelope {
+  title: string;
+  period: string;
+  periods: { key: string; label: string }[];
+  window: { start: string; end: string; days: number };
+  cards: PerfCard[];
+  list: TableData & { tags: string[][] };
+  tabs: TableData | null;
+  topics: TableData | null;
+  uncategorised: number;
 }
-
 export interface PoBucket { key: string; label: string; count: number; amount: number }
 export interface PoPersonStat {
   name: string; pos: number; open: number; on_track: number; open_amt: number; due_soon: number; overdue: number; past_limit: number;

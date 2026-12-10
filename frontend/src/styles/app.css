@@ -1749,7 +1749,7 @@ a.alert:hover {
 .sc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0 0; padding-top: 14px; border-top: 1px solid var(--rule); }
 .sc-stats dt { color: var(--muted); font-size: var(--t-sm); }
 .sc-stats dd { margin: 2px 0 0; font-size: 18px; font-weight: 600; }
-.page .sheet-cards + .home-flow, .page .home-flow + .panel { margin-top: var(--gap); }
+.page .sheet-cards + .panel { margin-top: var(--gap); }
 .show-all { display: inline-flex; align-items: center; gap: 6px; margin-top: var(--gap); padding: 10px 16px; border: 1px solid var(--rule);
   border-radius: var(--r-control); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
 .show-all:hover { background: var(--hover); }
@@ -2177,11 +2177,17 @@ span.inv-ph { cursor: default; }
 .perf-card.tone-bad { background: var(--neg-soft); border-color: var(--neg); } .perf-card.tone-bad b { color: var(--neg-ink); }
 button.perf-card { cursor: pointer; font: inherit; }
 button.perf-card.is-set { outline: 2px solid var(--accent); outline-offset: 1px; }
+.perf-cards.three { grid-template-columns: repeat(3, 1fr); }
 .perf-execs { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
-@media (max-width: 900px) { .perf-cards { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 900px) { .perf-cards, .perf-cards.three { grid-template-columns: repeat(2, 1fr); } }
 
 /* SO follow-up: which POs need a call today, and which share one call */
 .po-chip { font-size: var(--t-sm); font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
 .po-chip.call { background: var(--accent-soft, var(--hover)); color: var(--accent); border: 1px solid var(--accent); }
 .po-chip.called { background: var(--hover); color: var(--muted); }
 .po-chip.same { background: var(--warn-soft); color: var(--warn-ink); }
+
+.action-areas section + section { margin-top: 18px; }
+.action-area { margin: 0 0 4px; font-size: var(--t-md, 15px); font-weight: 700; color: var(--ink); }
+.action-area span { margin-left: 8px; font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
+.action-areas .show-all { margin-top: 6px; }

@@ -109,12 +109,15 @@ FILTERS = [("vendor", "short", "Vendor"), ("city", "city", "City"), ("omonth", "
 MONTH_KEYS = {"omonth", "dmonth"}
 
 
-def options(d: pd.DataFrame) -> dict:
-    """Every value the team can pick, from the whole tab (not the filtered view, or a choice could never be undone)."""
+def options(d: pd.DataFrame, f: dict | None = None) -> dict:
+    """What the team can pick in each box: the values that exist among the lines the OTHER boxes leave. Choose Jaipur and the
+    vendor box lists only Jaipur vendors. A box never narrows by its own choice (or the choice could not be changed), and a
+    value already chosen always stays in its list."""
     out = {}
     for key, col, _label in FILTERS:
-        vals = sorted(set(d[col].dropna()) - {""}, key=month_sort_key if key in MONTH_KEYS else str.lower)
-        out[key] = [str(v) for v in vals]
+        rest = {k: v for k, v in (f or {}).items() if k != key}
+        vals = (set(apply_filters(d, rest)[col].dropna()) | {v for v in (f or {}).get(key, []) if v}) - {""}
+        out[key] = [str(v) for v in sorted(vals, key=month_sort_key if key in MONTH_KEYS else str.lower)]
     return out
 
 
@@ -473,5 +476,5 @@ def po_tracker_dashboard(data, filters=None, today=None) -> dict:
     notices = list(base["notices"])
     if d.empty:
         notices = notices + [notice("Nothing matches the filters you picked. Clear one of them to see lines again.", "info")]
-    return base | {"loaded": loaded, "options": options(all_lines), "notices": notices,
+    return base | {"loaded": loaded, "options": options(all_lines, filters), "notices": notices,
                    "ops": _operations(d, today, filters or {}), "mgmt": _management(d, today)}

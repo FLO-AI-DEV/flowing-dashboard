@@ -65,32 +65,9 @@ def test_team_columns_are_read_and_category_wins_over_typed_text():
     assert list(df["assigned"]) == ["Anjali", "", ""] and list(df["bill_no"])[0] == "3504/2627"
     assert df["solved_on_dt"].iloc[0] == pd.Timestamp("2026-10-13")
     assert list(df["group_label"]) == ["Parcel tracking / LR / GR"] * 2 + ["Not categorised yet"]     # only the sheet's own categories; nothing guessed
-    assert list(df["auto_category"]) == [False, False, False]
     h = e.home_dashboard(d, TODAY)
     assert {c["label"]: c["open"] for c in h["causes"]} == {"Parcel tracking / LR / GR": 1, "Not categorised yet": 1}
     assert h["auto_categorised"] == 1
-
-
-def test_auto_category_examples_from_the_real_sheet():
-    c = e.CATEGORIES
-    for text, want in [("Parcel  track ", 0), ("need lr", 0), ("GR CHECK", 0), ("PARCEL NOT DELIVER ", 1), ("article damage", 2),
-                       ("1 PCS SHORT RECEIVE", 3), ("RATE DIFF", 4), ("need invoice", 5), ("asking cn", 5), ("Refund", 6),
-                       ("stock check", 7), ("gst no update", 8), ("anjali di", 9)]:
-        assert e.auto_category(text) == c[want], text
-    assert e.auto_category("") == "" and e.auto_category("", "need lr") == c[0]
-
-
-def test_suggest_column_keeps_team_choices_and_fills_gaps():
-    head = ["DATE & TIME", "CLIENT NAME", "Number", "ENQUIRY ABOUT", "REMARK", "SOLVE/ PENDING", "FOLLOW UP", "Client reply", "category"]
-    grid = [head,
-            ["12/10/2026 10:00:00", "A", "1", "parcel track", "", "Solved", "", "", "Other"],
-            ["12/10/2026 10:05:00", "B", "2", "Refund", "", "Pending", "", "", ""],
-            [], 
-            ["12/10/2026 10:07:00", "C", "3", "", "", "", "", "", ""]]
-    r = e.suggest_column(grid, "t")
-    assert r["column"] == "I" and r["first_row"] == 2
-    assert r["values"] == ["Other", "Payment / ledger / refund"]    # own choice kept, gap filled, trailing blanks dropped
-
 
 
 def test_tile_lists_match_the_tile_numbers():
@@ -101,3 +78,35 @@ def test_tile_lists_match_the_tile_numbers():
     assert e.cause_dashboard(d, "all", TODAY)["count"] == n["open"]
     assert e.cause_dashboard(d, "v-old", TODAY)["count"] == n["old"]
     assert e.cause_dashboard(d, "v-notpicked", TODAY)["count"] == n["notpicked"]
+
+
+def test_performance_cards_match_their_lists():
+    d = _data()
+    for period in ("today", "week", "month"):
+        p = e.performance_dashboard(d, period, TODAY)
+        tags = p["list"]["tags"]
+        assert len(tags) == len(p["list"]["rows"])
+        count = lambda tag: sum(tag in t for t in tags)
+        c = {x["id"]: x for x in p["cards"]}
+        assert count("received") == c["received"]["value"]
+        assert count("unsolved") == c["solved"]["left"] == c["solved"]["of"] - c["solved"]["value"]
+        assert count("nopick") == c["picked"]["left"]
+        assert count("open") == c["open"]["value"] == int((~d["enquiries"]["solved"]).sum())
+        assert count("nofollow") == c["follow"]["left"]
+        assert count("old") == c["old"]["value"]
+        assert c["follow"]["value"] + c["follow"]["left"] == c["follow"]["of"] == c["open"]["value"]
+    # the cards that can be sent to the team name a group the nudge understands
+    for x in p["cards"]:
+        if x.get("group"):
+            assert e.open_rows(d, x["group"])[0].shape[0] == next(t for t in p["cards"] if t["id"] == x["id"])["value"] or x["id"] == "follow"
+
+
+def test_performance_sheet_tab_lines_add_up_and_today_action():
+    d = _data()
+    p = e.performance_dashboard(d, "month", TODAY)
+    cols = [c["key"] for c in p["tabs"]["columns"]]
+    open_now = sum(r[cols.index("Open now")] for r in p["tabs"]["rows"])
+    assert open_now == int((~d["enquiries"]["solved"]).sum())
+    assert sum(r[1] for r in p["topics"]["rows"]) == open_now
+    (a,) = e.enquiry_actions(d, TODAY)
+    assert a["stage"] == "Enquiries" and a["who"] == "Customer care"

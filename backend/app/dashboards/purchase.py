@@ -58,11 +58,14 @@ def parse_purchase(grid: list[list]) -> dict:
     return {"lines": d.reset_index(drop=True), "issues": []}
 
 
-def options(d: pd.DataFrame) -> dict:
+def options(d: pd.DataFrame, f: dict | None = None) -> dict:
+    """What can be picked in each box: the values among the lines the OTHER boxes leave (Jaipur chosen -> only Jaipur vendors).
+    A box never narrows by its own choice, and a value already chosen stays in its list."""
     out = {}
     for key, col, _l in FILTERS:
-        vals = sorted(set(d[col].dropna()) - {""}, key=month_sort_key if key == "month" else str.lower)
-        out[key] = [str(v) for v in vals]
+        rest = {k: v for k, v in (f or {}).items() if k != key}
+        vals = (set(apply_filters(d, rest)[col].dropna()) | {v for v in (f or {}).get(key, []) if v}) - {""}
+        out[key] = [str(v) for v in sorted(vals, key=month_sort_key if key == "month" else str.lower)]
     return out
 
 
@@ -163,5 +166,5 @@ def purchase_dashboard(data: dict, filters: dict | None = None, mode: str = "tot
         g = d[d["month"] == m]
         months.append({"month": m} | {k: v for k, v in _split(g).items()})
     mix, mix_pcs = _mix(d)
-    return base | {"loaded": loaded, "options": options(all_lines), "notices": notices, "summary": _split(f), "mode_summary": _split(d),
+    return base | {"loaded": loaded, "options": options(all_lines, filters), "notices": notices, "summary": _split(f), "mode_summary": _split(d),
                    "report": report[:15], "months": months, "mix": mix, "mix_pcs": mix_pcs, "missing": _missing(d)}

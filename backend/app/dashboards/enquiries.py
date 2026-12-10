@@ -20,10 +20,9 @@ import re
 import pandas as pd
 
 from ..core import clean_text, norm_key, parse_dates, today_ist
-from ..core import idx_to_col
-from ..locate import Col, SheetLayoutError, locate, read_table
+from ..locate import Col, SheetLayoutError, read_table
 from ..tables import kpi, notice, table
-from .orders import RANGES, in_range
+from .orders import PERF_PERIODS, RANGES, in_range, perf_window
 
 # tab (as named in the sheet) -> label shown on the dashboard
 # The real sheet is read through the Flo-Wing Data Mirror (IMPORTRANGE), like the orders: tab in the mirror -> label.
@@ -53,42 +52,6 @@ ENQ_COLS = [
     Col("bill_no", "BILL NO", "BILL NUMBER", "BILL NO.", required=False),
     Col("solved_on", "SOLVED DATE", "SOLVED ON", required=False),
 ]
-
-CATEGORIES = ["Parcel tracking / LR / GR", "Parcel problem (transport)", "Article issue", "Short / extra / missing pieces",
-              "Rate difference / bill correction", "Invoice / bill / credit note copy", "Payment / ledger / refund",
-              "Order / stock / product enquiry", "Party detail update", "Other"]
-
-# First match wins, so the order matters. Words seen in the real sheet (typos included: parcer, dmamage, diffrence...).
-_RULES = [
-    (CATEGORIES[8], r"address|gst|add number|number into group|number in group|trans\w* change|shipping detail"),
-    (CATEGORIES[4], r"wrong bill|bill change|bill me .*(mention|pcs)|rate ?diff|price ?diff|rate issue|rate .*set send|amount ?diff|double order|"
-                    r"b+i+l+i*n+g+|ladger"),
-    (CATEGORIES[5], r"credit note|debit note|\bcn\b|\bcr note"),
-    (CATEGORIES[6], r"payment|ledger|refund|balance|credit amount|cr amount|transport charge|\bcredit\b"),
-    (CATEGORIES[1], r"parcel (not|wrong|missing|missed|stolen|delay|rebook|return|exchange|resend)|parc[ea]r delay|(not|wrong) deliver|"
-                    r"resend|stolen|transported? query|weight|rebook|wrong parcel|\bgr return|pcs return|miss(ed|ing)? on flo"),
-    (CATEGORIES[7], r"du+p+at+a\s+(require|need)|size ?(enqu|avail)"),
-    (CATEGORIES[3], r"short|extra|less quantity|missing|miassing|\bpcs? missing"),
-    (CATEGORIES[0], r"parc[ea]l|parcer|\blr\b|\bgre?\b|\bgr[a-z]*\b track|track|\bpod\b|dispatch|bilt?y|billty|tracking|meed lr"),
-    (CATEGORIES[2], r"dam+a?g|dmam|dmaa|defect|deffect|fade|shade|fitting|barcode|wrong (article|size|pant)|\bsize|article issue|"
-                    r"article query|article lost|fabric|colou?r"),
-    (CATEGORIES[5], r"invoice|need (urgent |old )?bill|shared bill|bill pdf|old bill|bill (share|copy|require)"),
-    (CATEGORIES[7], r"enqu?[ie]+ry|enquery|stock|price|\bpo\b|p\s?\.\s?o\b|add more|need to add|purchase|photoshoot|video call|order|query|require|asking"),
-]
-_RULES = [(c, re.compile(p, re.I)) for c, p in _RULES]
-
-
-def auto_category(about: str, remark: str = "") -> str:
-    """A best-guess category from what the team typed ('' when both are blank). Used only where CATEGORY is empty."""
-    for text in (str(about or ""), str(remark or "")):
-        t = re.sub(r"\s+", " ", text.strip())
-        if not t:
-            continue
-        for cat, rx in _RULES:
-            if rx.search(t):
-                return cat
-    return CATEGORIES[-1] if str(about or "").strip() else ""
-
 
 SOLVED, IN_PROCESS, PENDING, NOT_MARKED = "Solved", "In process", "Pending", "Not marked yet"
 STATUS_ORDER = [PENDING, IN_PROCESS, NOT_MARKED, SOLVED]
@@ -152,7 +115,6 @@ def parse_enquiries(tab_grids: list[tuple[str, str, list]], today=None) -> dict:
     # The groups are the team's own CATEGORY values from the sheet, nothing guessed. A row with no category yet is
     # listed under "Not categorised yet" so it is easy to find and fill in.
     cat = d["category"].str.replace(r"\s+", " ", regex=True).str.strip()
-    d["auto_category"] = False
     d["category"] = cat
     d["group_label"] = cat.map(lambda t: (t[:1].upper() + t[1:]) if t else NOT_CATEGORISED)
     d["about_key"] = d["group_label"].map(slug)
@@ -187,11 +149,16 @@ def home_dashboard(data, today=None) -> dict:
     day = d[d["date"] == today]
     op = _open(d)
     counts = {w: int((day["status_word"] == w).sum()) for w in STATUS_ORDER}
+    where = " · ".join(f"{s} {int((op['source'] == s).sum())}" for _t, s in TABS)
+    no_follow = op["follow"].astype(str).str.strip() == ""
     kpis = [
-        kpi("Enquired today", len(day), hint=f"{counts[SOLVED]} solved", id="today"),
-        kpi("Total open", len(op), hint="all days, not marked Solved", id="open"),
+        kpi("Enquired today", len(day), hint=f"{counts[SOLVED]} solved, {len(day) - counts[SOLVED]} still open", id="today"),
+        kpi("Total open", len(op), hint=where, id="open"),
         kpi("Not picked up yet", int(((op["status_word"] == NOT_MARKED) & (op["days_open"] <= OLD_DAYS)).sum()),
-            hint=f"no status yet, last {OLD_DAYS} days", id="notpicked"),
+            hint=f"no status chosen yet, last {OLD_DAYS} days", id="notpicked"),
+        kpi("No follow-up written", int(no_follow.sum()), hint=f"of {len(op)} open: nobody has noted a follow-up", id="nofollow",
+            tone="alert" if no_follow.any() else "good"),
+        kpi("Waiting over a week", int((op["days_open"] > 7).sum()), hint="open for more than 7 days", id="week"),
         kpi("Older than 30 days", int((op["days_open"] > OLD_DAYS).sum()), hint="still open", id="old"),
     ]
     causes = []
@@ -205,6 +172,111 @@ def home_dashboard(data, today=None) -> dict:
             "total_open": len(op), "notices": data.get("issues", [])}
 
 
+def performance_dashboard(data, period: str = "today", today=None) -> dict:
+    """The Enquiries page in the same shape as the Orders KPI page: every card is "done of total" with what is left, and
+    tapping a card lists the enquiries behind it. Cards 1-3 follow the chosen period (enquiries received in it); cards
+    4-6 are how things stand right now, whatever day the enquiry came in."""
+    d = data["enquiries"]
+    today = pd.Timestamp(today).normalize() if today is not None else today_ist().normalize()
+    start, end, key = perf_window(period, today)
+    w = d[(d["date"] >= start) & (d["date"] <= end)]
+    op = _open(d)
+    no_follow = op["follow"].astype(str).str.strip() == ""
+    unsolved = w[~w["solved"]]
+    unpicked = w[w["status_word"] == NOT_MARKED]
+    old = op[op["days_open"] > OLD_DAYS]
+
+    def tone(left, bad_over=0):
+        return "good" if left == 0 else "bad" if left > bad_over else "warn"
+
+    where = " · ".join(f"{s} {int((op['source'] == s).sum())}" for _t, s in TABS)
+    cards = [
+        {"id": "received", "label": "Enquiries received", "value": len(w), "hint": f"{int(w['solved'].sum())} solved so far", "pick": "received"},
+        {"id": "solved", "label": "Solved", "value": int(w["solved"].sum()), "of": len(w), "left": len(unsolved),
+         "hint": f"{len(unsolved)} not solved yet", "tone": tone(len(unsolved)), "pick": "unsolved", "list": "Not solved yet"},
+        {"id": "picked", "label": "Picked up (status chosen)", "value": len(w) - len(unpicked), "of": len(w), "left": len(unpicked),
+         "hint": f"{len(unpicked)} with no status yet", "tone": tone(len(unpicked)), "pick": "nopick", "list": "No status chosen yet"},
+        {"id": "open", "label": "Open right now", "value": len(op), "hint": where, "tone": "warn" if len(op) else "good",
+         "pick": "open", "group": "all", "list": "Every open enquiry"},
+        {"id": "follow", "label": "Follow-up written", "value": len(op) - int(no_follow.sum()), "of": len(op), "left": int(no_follow.sum()),
+         "hint": f"{int(no_follow.sum())} open with no follow-up", "tone": tone(int(no_follow.sum()), 5), "pick": "nofollow",
+         "group": "v-nofollow", "list": "Open, no follow-up written"},
+        {"id": "old", "label": f"Open over {OLD_DAYS} days", "value": len(old), "hint": "still not solved", "tone": tone(len(old), 5),
+         "pick": "old", "group": "v-old", "list": f"Open for more than {OLD_DAYS} days"},
+    ]
+    rows = pd.concat([w, op]).loc[lambda x: ~x.index.duplicated()]
+    rows = rows.sort_values(["date", "source"], kind="stable")
+    win, openset = set(w.index), set(op.index)
+    unsolved_i, unpicked_i = set(unsolved.index), set(unpicked.index)
+    nofollow_i, old_i = set(op.index[no_follow]), set(old.index)
+    tags = []
+    for i in rows.index:
+        t = []
+        if i in win:
+            t.append("received")
+        if i in unsolved_i:
+            t.append("unsolved")
+        if i in unpicked_i:
+            t.append("nopick")
+        if i in openset:
+            t.append("open")
+        if i in nofollow_i:
+            t.append("nofollow")
+        if i in old_i:
+            t.append("old")
+        tags.append(t)
+    df = pd.DataFrame({name: rows[col] for name, col in DETAIL_COLUMNS})
+    df["Date"] = rows["date"].dt.strftime("%d %b %Y").values
+    for name in ("Category", "Assigned to", "Bill no", "Remark", "Follow up", "Client reply", "Given to"):
+        if not (df[name].astype(str).str.strip() != "").any():
+            df = df.drop(columns=name)
+    fmt = {c: "text" for c in df.columns if c != "Days open"} | {"Days open": "int"}
+    listing = table(df, fmt=fmt, sort=False)
+    listing["tags"] = tags
+
+    tabs = []                                  # one line per sheet tab: the three customer-care sheets
+    for _t, label in TABS:
+        a, o = w[w["source"] == label], op[op["source"] == label]
+        tabs.append({"Sheet tab": label, "Received": len(a), "Solved": int(a["solved"].sum()),
+                     "Open now": len(o), "No status yet": int((o["status_word"] == NOT_MARKED).sum()),
+                     "No follow-up": int((o["follow"].astype(str).str.strip() == "").sum()),
+                     "Over 30 days": int((o["days_open"] > OLD_DAYS).sum()), "Oldest (days)": int(o["days_open"].max()) if len(o) else 0})
+    topics = [{"Topic": label, "Open": len(g), "Over 30 days": int((g["days_open"] > OLD_DAYS).sum()),
+               "Oldest (days)": int(g["days_open"].max())} for _k, label, g in _groups(op)]
+    return {"title": "Enquiries", "period": key, "periods": [{"key": k, "label": lab} for k, lab in PERF_PERIODS.items()],
+            "window": {"start": start.strftime("%d %b"), "end": end.strftime("%d %b"), "days": (end - start).days + 1},
+            "cards": cards, "list": listing, "tabs": table(pd.DataFrame(tabs), sort=False, fmt={"Sheet tab": "text"}) if tabs else None,
+            "topics": table(pd.DataFrame(topics), sort=False, fmt={"Topic": "text"}) if topics else None,
+            "uncategorised": int((op["group_label"] == NOT_CATEGORISED).sum()), "notices": data.get("issues", [])}
+
+
+def enquiry_actions(data, today=None) -> list[dict]:
+    """Today page 'Needs action': one line for customer care. Nobody is named in the sheet's ASSIGNED column yet, so the
+    line is for the team; it is red when something has waited more than 30 days or has no status."""
+    d = data["enquiries"]
+    if d.empty:
+        return []
+    today = pd.Timestamp(today).normalize() if today is not None else today_ist().normalize()
+    op = _open(d)
+    old = int((op["days_open"] > OLD_DAYS).sum())
+    unpicked = int(((op["status_word"] == NOT_MARKED) & (op["days_open"] <= OLD_DAYS)).sum())
+    nofol = int((op["follow"].astype(str).str.strip() == "").sum())
+    parts = []
+    if unpicked:
+        parts.append(f"{unpicked} not picked up")
+    if old:
+        parts.append(f"{old} open over {OLD_DAYS} days")
+    if not parts and len(op):
+        parts.append(f"{len(op)} open")
+    if not len(op):
+        return [{"who": "Customer care", "stage": "Enquiries", "late": 0, "due": 0, "tone": "good", "oldest_days": 0,
+                 "what": "no open enquiries"}]
+    if nofol and len(op) - nofol < len(op) * 0.5:
+        parts.append(f"{nofol} with no follow-up written")
+    return [{"who": "Customer care", "stage": "Enquiries", "late": old + unpicked, "due": 0,
+             "tone": "bad" if (old or unpicked) else "warn", "oldest_days": int(op["days_open"].max()), "what": " · ".join(parts)}]
+
+
 def open_rows(data, key: str, period: str = "", status: str = "") -> tuple[pd.DataFrame, pd.DataFrame, str]:
     """(rows after the period/status choice, every open row of the group, group title). KeyError for an unknown group."""
     op = _open(data["enquiries"])
@@ -214,6 +286,15 @@ def open_rows(data, key: str, period: str = "", status: str = "") -> tuple[pd.Da
         rows, title = op[op["days_open"] > OLD_DAYS], f"Open for more than {OLD_DAYS} days"
     elif key == "v-notpicked":
         rows, title = op[(op["status_word"] == NOT_MARKED) & (op["days_open"] <= OLD_DAYS)], f"Not picked up (no status yet, last {OLD_DAYS} days)"
+    elif key == "v-nofollow":
+        rows, title = op[op["follow"].astype(str).str.strip() == ""], "Open, with no follow-up written"
+    elif key == "v-week":
+        rows, title = op[op["days_open"] > 7], "Open for more than 7 days"
+    elif key.startswith("src:"):                # one of the three sheet tabs: Calls / Logistics group / Billing group
+        label = key[4:]
+        if label not in {s for _t, s in TABS}:
+            raise KeyError(key)
+        rows, title = op[op["source"] == label], f"Open: {label}"
     elif key == "all":
         rows, title = op, "All open enquiries"
     elif key == OTHER_KEY:
@@ -243,20 +324,3 @@ def cause_dashboard(data, key: str, today=None, period: str = "", order: str = "
     fmt = {c: "text" for c in df.columns if c != "Days open"} | {"Days open": "int"}
     tbl = table(df, fmt=fmt, sort=False, title=title)
     return {"title": title, "table": tbl, "count": len(rows), "total": total}
-
-
-def suggest_column(grid: list, tab: str = "") -> dict:
-    """One value per sheet row under the heading row: the team's own CATEGORY where they filled it, otherwise the
-    best guess ('' for a blank row). Pasted into the CATEGORY column from `first_row`, it fills the gaps and keeps
-    every category the team chose."""
-    lay = locate(grid, ENQ_COLS, tab=tab)
-    c = lay.columns
-    get = lambda row, f: str(row[c[f]]).strip() if f in c and c[f] < len(row) and row[c[f]] is not None else ""
-    values = []
-    for row in grid[lay.header_row + 1:]:
-        own = get(row, "category")
-        values.append(own or auto_category(get(row, "about"), get(row, "remark")))
-    while values and values[-1] == "":
-        values.pop()
-    return {"tab": tab, "first_row": lay.header_row + 2, "column": idx_to_col(c["category"]) if "category" in c else None,
-            "values": values}
