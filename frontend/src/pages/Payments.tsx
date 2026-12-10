@@ -37,8 +37,8 @@ function PersonList({ role, name, window, range, bucket, order, focus, boxLabel 
       {role === "crm" && d.progress.total > 0 && (
         <div className="po-progress" aria-label="Today's calls">
           <div className="po-bar"><span style={{ width: `${Math.round((d.progress.done / d.progress.total) * 100)}%` }} /></div>
-          <b className="num">{d.progress.done} of {d.progress.total}</b> done today
-          {d.call_clients.length > 0 && <> · <b className="num">{d.call_clients.length}</b> client{d.call_clients.length === 1 ? "" : "s"} to call (one call covers all of a client's POs)</>}
+          <b className="num">{d.progress.done} of {d.progress.total}</b> POs called today
+          {d.call_clients.length > 0 && <> · still to call: <b className="num">{d.call_clients.length}</b> client{d.call_clients.length === 1 ? "" : "s"}, <b className="num">{d.todo}</b> PO{d.todo === 1 ? "" : "s"} (one call covers all POs of a client)</>}
         </div>
       )}
       {role === "crm" && d.call_clients.length > 0 && (
@@ -60,10 +60,15 @@ function PersonList({ role, name, window, range, bucket, order, focus, boxLabel 
             const tone = state === "late" ? "bad" : state === "due" ? "warn" : "good";
             const phone = String(r[ix("Phone")] ?? "").split(/\s{2,}|\//)[0].replace(/[^\d+]/g, "");
             const last = String(r[ix("Last note")] ?? "");
+            const client = String(r[ix("Client")]);
+            const same = d.table.todo?.[i] ? d.table.rows.filter((x, k) => d.table.todo[k] && String(x[ix("Client")]) === client).length : 1;
             return (
               <li key={i} className={`po-row tone-${tone}${d.table.done[i] ? " is-done" : ""}`}>
                 <div className="po-main">
-                  <b className="po-client">{String(r[ix("Client")])}</b>
+                  <b className="po-client">{client}</b>
+                  {d.table.todo?.[i] && <span className="po-chip call">Call today</span>}
+                  {d.table.done[i] && <span className="po-chip called">Called today</span>}
+                  {same > 1 && <span className="po-chip same">{same} POs, one call covers all</span>}
                   <span className="po-so">{String(r[ix("PO")])}</span>
                   <span className="po-amt num">{inrShort(Number(r[ix("Amount ₹")]))}</span>
                   <span className={`po-day tone-${tone}`}>Day {String(r[ix("Day")])}</span>
@@ -215,7 +220,7 @@ function People({ role, people, window, range, bucket, order, boxLabel, first }:
                         </button>
                       ) : null))}
                     </div>
-                    <span className="po-stat"><b className="num">{p.todo}</b> to call today</span>
+                    <span className="po-stat" title={`${p.todo} PO${p.todo === 1 ? "" : "s"} from ${p.todo_clients} client${p.todo_clients === 1 ? "" : "s"}. One call covers all POs of a client.`}><b className="num">{p.todo_clients}</b> client{p.todo_clients === 1 ? "" : "s"} to call today{p.todo !== p.todo_clients && <> ({p.todo} POs)</>}</span>
                     {p.not_sent > 0 && (
                       <button type="button" className="po-stat link bad" aria-pressed={isOpen && open?.box === "not_sent"} onClick={() => toggle(p.name, "", "not_sent")}>
                         <b className="num">{p.not_sent}</b> PO not sent

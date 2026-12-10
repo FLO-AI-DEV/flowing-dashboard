@@ -272,7 +272,7 @@ export interface PoBucket { key: string; label: string; count: number; amount: n
 export interface PoPersonStat {
   name: string; pos: number; open: number; on_track: number; open_amt: number; due_soon: number; overdue: number; past_limit: number;
   past_limit_amt: number; not_sent: number; paid: number; paid_amt: number; paid_pct: number; cancelled: number;
-  cancelled_amt: number; days_to_pay: number | null; todo: number; done_today: number; paid_today_amt: number;
+  cancelled_amt: number; days_to_pay: number | null; todo: number; todo_clients: number; done_today: number; paid_today_amt: number;
   never: number; fix: number; stale: number;
   l1: number; l2: number; l3: number; at_risk: number; at_risk_amt: number; cancel_pct: number;
   fu_expected: number; fu_done: number; fu_missed: number; compliance: number;
@@ -306,7 +306,7 @@ export interface PoPerson extends Envelope {
   name: string;
   kpis: Kpi[];
   stats: PoPersonStat;
-  table: TableData & { states: string[]; done: boolean[] };
+  table: TableData & { states: string[]; done: boolean[]; todo: boolean[] };
   count: number;
   todo: number;
   progress: { done: number; total: number };

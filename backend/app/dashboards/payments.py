@@ -479,7 +479,7 @@ def _stats(g: pd.DataFrame) -> dict:
         "paid_pct": float(rec["amount_n"].sum() / total * 100) if total else 0.0,
         "cancelled": len(can), "cancelled_amt": float(can["amount_n"].sum()),
         "days_to_pay": float(rec["collect_days"].median()) if rec["collect_days"].notna().any() else None,
-        "todo": int(g["todo"].sum()), "done_today": int(g["done_today"].sum()),
+        "todo": int(g["todo"].sum()), "todo_clients": int(g.loc[g["todo"], "client"].nunique()), "done_today": int(g["done_today"].sum()),
         "paid_today_amt": float(g.loc[g["paid_today"], "amount_n"].sum()),
         "never": int(((g["state"] == "pending") & (g["follow_ups"] == 0)).sum()),
         "fix": int(g["status_not_updated"].sum()),
@@ -675,6 +675,7 @@ def person_dashboard(data, role: str, name: str, today=None, period: str = "", b
     tbl["states"] = [("late" if b in ("overdue", "past_limit") else "due" if b in ("due_soon", "not_sent") else "ok")
                      for b in rows["bucket"]] if len(rows) else []
     tbl["done"] = [bool(x) for x in rows["done_today"]] if len(rows) else []
+    tbl["todo"] = [bool(x) for x in rows["todo"]] if len(rows) else []
     todo_rows = rows[rows["todo"]] if len(rows) else rows
     by_client = []
     if len(todo_rows):                      # one call per client covers all of that client's POs
