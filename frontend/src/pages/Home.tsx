@@ -2,7 +2,8 @@ import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useDashboard } from "../api/hooks";
-import type { Action, BillsData, EnquiriesData, HomeData, PoOverview, PoTrackerData, PurchaseData } from "../api/types";
+import type { Action, BillsData, DispatchData, EnquiriesData, HomeData, InventoryData, ParcelsData, PoOverview, PoTrackerData, PurchaseData, ReturnsData, VendorsData } from "../api/types";
+import { inventoryParams } from "../api/inventory";
 import { fmtKpi } from "../lib/format";
 import { Notices, Panel } from "../components/ui";
 import { PageHead, PageState } from "./common";
@@ -114,6 +115,12 @@ export default function Home() {
   const pot = useDashboard<PoTrackerData>("/po-tracker", {});
   const bills = useDashboard<BillsData>("/bills-no-po", {});
   const buy = useDashboard<PurchaseData>("/purchase", {});
+  // The same requests the pages make (same query key), so opening a card's page finds its data already here.
+  const ret = useDashboard<ReturnsData>("/returns", { window: "fy" });
+  const ven = useDashboard<VendorsData>("/vendors", {});
+  const inv = useDashboard<InventoryData>("/inventory", inventoryParams({}));
+  const dsp = useDashboard<DispatchData>("/logistics/dispatch", { month: "" });
+  const par = useDashboard<ParcelsData>("/logistics/parcels", { window: "30d" });
   return (
     <div className="page">
       <PageState q={q}>
@@ -175,6 +182,43 @@ export default function Home() {
                     ]}
                   />
                 )}
+                {ret.data && (() => {
+                  const { calls, qc } = ret.data!.ops;
+                  const lateCalls = calls.bands.find((b) => b.key === "16+")?.count ?? 0;
+                  return (
+                    <SheetCard
+                      dept="GR department"
+                      title="Sales returns"
+                      to="/returns"
+                      tone={lateCalls > 0 ? "bad" : calls.total + qc.total > 0 ? "warn" : "good"}
+                      line={calls.total === 0 ? "No client is waiting for a call" : `${num(calls.total)} clients to call, ${num(lateCalls)} waiting 16+ days`}
+                      stats={[
+                        { label: "Calls to make", value: num(calls.total), hint: calls.total ? cr(calls.bands.reduce((a, b) => a + b.amount, 0)) : undefined },
+                        { label: "Waiting 16+ days", value: num(lateCalls) },
+                        { label: "QC result missing", value: num(qc.total) },
+                      ]}
+                    />
+                  );
+                })()}
+                {ven.data && (() => {
+                  const k = (id: string) => ven.data!.ops.kpis.find((x) => x.id === id);
+                  const stuck = Number(k("stuck")?.value ?? 0);
+                  const rework = Number(k("rework")?.value ?? 0);
+                  return (
+                    <SheetCard
+                      dept="Merchandise"
+                      title="Vendor visits"
+                      to="/vendors"
+                      tone={stuck > 0 ? "warn" : "good"}
+                      line={stuck > 0 ? `${stuck} selected suppliers waiting on a step` : "No selected supplier is stuck"}
+                      stats={[
+                        { label: "Suppliers contacted", value: kv(k("visits") as never), hint: k("visits")?.hint },
+                        { label: "Waiting on a step", value: String(stuck) },
+                        { label: "Being reworked", value: String(rework) },
+                      ]}
+                    />
+                  );
+                })()}
                 {pot.data && pot.data.loaded && (() => {
                   const k = (id: string) => pot.data!.ops.kpis.find((x) => x.id === id);
                   const lateN = Number(k("overdue")?.value ?? 0);
@@ -224,6 +268,61 @@ export default function Home() {
                       stats={[
                         { label: "Bought", value: cr(s.total.value), hint: `${num(s.total.pcs)} pcs` },
                         { label: "Without PO", value: cr(s.link.value + s.no.value), hint: `${num(s.link.pcs + s.no.pcs)} pcs` },
+                      ]}
+                    />
+                  );
+                })()}
+                {inv.data && inv.data.loaded && (() => {
+                  const k = (id: string) => inv.data!.ops.kpis.find((x) => x.id === id);
+                  const old = Number(k("old")?.value ?? 0);
+                  return (
+                    <SheetCard
+                      dept="Merchandise"
+                      title="Inventory report"
+                      to="/inventory"
+                      tone="good"
+                      line={`${num(inv.data!.loaded!.in_stock)} designs in stock`}
+                      stats={[
+                        { label: "Pieces in stock", value: kv(k("pcs") as never), hint: k("pcs")?.hint },
+                        { label: "Stock value", value: kv(k("value") as never), hint: k("value")?.hint },
+                        { label: "Older than 90 days", value: old ? num(old) : "—", hint: k("old")?.hint },
+                      ]}
+                    />
+                  );
+                })()}
+                {dsp.data && (() => {
+                  const { dispatch, bilty, speed } = dsp.data!.ops;
+                  const late = bilty.bands.find((b) => b.key === "16+")?.count ?? 0;
+                  const slow = dispatch.bands.find((b) => b.key === "d2")?.count ?? 0;
+                  return (
+                    <SheetCard
+                      dept="Logistics"
+                      title="Dispatch & bilty"
+                      to="/dispatch"
+                      tone={slow > 0 || late > 0 ? "bad" : dispatch.total + bilty.total > 0 ? "warn" : "good"}
+                      line={dispatch.total === 0 ? "Everything billed has gone out" : `${num(dispatch.total)} billed, not dispatched`}
+                      stats={[
+                        { label: "Not dispatched", value: num(dispatch.total), hint: slow ? `${num(slow)} waiting 2+ days` : undefined },
+                        { label: "Bilty to come", value: num(bilty.total), hint: late ? `${num(late)} over 16 days` : undefined },
+                        { label: "Sent same day", value: speed ? `${speed.same_day}%` : "—", hint: speed ? "last 30 days" : undefined },
+                      ]}
+                    />
+                  );
+                })()}
+                {par.data && (() => {
+                  const o = par.data!.ops;
+                  const old = o.bands.find((b) => b.key === "g8")?.count ?? 0;
+                  return (
+                    <SheetCard
+                      dept="Logistics"
+                      title="Parcels inward"
+                      to="/parcels"
+                      tone={old > 0 ? "bad" : o.total > 0 ? "warn" : "good"}
+                      line={o.total === 0 ? "Every goods return is marked received" : `${num(o.total)} goods returns not marked received`}
+                      stats={[
+                        { label: "Parcels today", value: num(o.today.parcels), hint: `${o.today.entries} entries` },
+                        { label: "Returns waiting", value: num(o.total) },
+                        { label: "Waiting 8+ days", value: num(old) },
                       ]}
                     />
                   );
