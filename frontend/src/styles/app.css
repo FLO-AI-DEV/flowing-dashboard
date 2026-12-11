@@ -1904,7 +1904,12 @@ button.po-stat.link[aria-pressed="true"] { text-decoration: underline; color: va
 .age-key i{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 3px 0 8px;vertical-align:-1px}
 .rt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
 .rt-big{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px}
-.rt-big>div{padding:16px 18px;border-radius:14px;background:var(--surface-2,rgba(255,255,255,.04));border:1px solid var(--line,rgba(255,255,255,.08))}
+.rt-big>div,.rt-big>button{padding:16px 18px;border-radius:14px;background:var(--surface-2,rgba(255,255,255,.04));border:1px solid var(--line,rgba(255,255,255,.08))}
+.rt-big>button{font:inherit;color:inherit;text-align:left;cursor:pointer;transition:border-color .15s,transform .15s}
+.rt-big>button:hover{border-color:var(--accent);transform:translateY(-1px)}
+.rt-big>button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.rt-big>button.is-open{border-color:var(--accent)}
+.rt-big .go{display:block;margin-top:6px;font-size:.78rem;color:var(--accent)}
 .rt-big b{display:block;font-size:30px;line-height:1.1}
 .rt-big small{color:var(--muted)}
 .rt-big .bad b{color:var(--neg)}

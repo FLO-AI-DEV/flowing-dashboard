@@ -1,4 +1,4 @@
-import { Boxes, Building2, ClipboardList, FileQuestion, House, ShoppingBag, MessageCircleQuestion, IndianRupee, LayoutDashboard, Truck, Undo2, Menu, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Sun, Users, X } from "lucide-react";
+import { Boxes, Building2, PackageCheck, PackageOpen, ClipboardList, FileQuestion, House, ShoppingBag, MessageCircleQuestion, IndianRupee, LayoutDashboard, Truck, Undo2, Menu, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Sun, Users, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useFetchingReporter, useRefreshAll } from "../../api/hooks";
@@ -14,16 +14,20 @@ export const NAV = [
     { to: "/orders", label: "Orders", icon: ClipboardList },
     { to: "/enquiries", label: "Enquiries", icon: MessageCircleQuestion },
     { to: "/payments", label: "SO follow-up", icon: IndianRupee },
-    { to: "/returns", label: "Sales returns", icon: Undo2 },
     { to: "/team", label: "Team", icon: Users },
     { to: "/clients", label: "Clients", icon: Building2 },
   ] },
+  { group: "GR department", items: [{ to: "/returns", label: "Sales returns", icon: Undo2 }] },
   { group: "Merchandise", items: [
     { to: "/vendors", label: "Vendor visits", icon: Truck },
     { to: "/po-tracker", label: "PO tracker", icon: ClipboardList },
     { to: "/bills-no-po", label: "Bills without PO", icon: FileQuestion },
     { to: "/purchase", label: "Purchase tracker", icon: ShoppingBag },
     { to: "/inventory", label: "Inventory report", icon: Boxes },
+  ] },
+  { group: "Logistics", items: [
+    { to: "/dispatch", label: "Dispatch & bilty", icon: PackageCheck },
+    { to: "/parcels", label: "Parcels inward", icon: PackageOpen },
   ] },
 ];
 

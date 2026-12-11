@@ -79,6 +79,24 @@ SHEET_REGISTRY: dict[str, dict] = {
 }
 
 
+# Logistics sheets. Kept out of SHEET_REGISTRY on purpose: the assistant's "search every tab" scope walks that registry, and these
+# two hold ~12,000 and ~8,000 rows. Share each with the service account (Viewer is enough to read).
+LOGISTICS_SHEETS: dict[str, dict] = {
+    "dispatch": {
+        "name": "Dispatch tracker",
+        # "Dispatch tracker dk" (owner deepak@flowingindia.com): tabs "data sheet" (one row per sales bill), "pending parcel" (billed, not
+        # dispatched) and "PENDING BILTY" (dispatched, bilty not back). The team's own "Dashbord" tab counts the same way.
+        "id": "1JDXEv53aTMUlZkaoVmtt9nTp13XiuVSQmMciFBDvuSU",
+    },
+    "parcels": {
+        "name": "Parcel inward log",
+        # "Parcel Inward OutWard Sheet 2026-2027", tab "Form Responses 1": one row per parcel the gate receives (a Google Form;
+        # filled by Rohit and the GR team). The id is of the copy the dashboard was given.
+        "id": "1gjXsflqBalB5O5QMU9Z1fdEy0KPHJ7eH1KVZp_UA-6Y",
+    },
+}
+
+
 @dataclass(frozen=True)
 class Settings:
     data_source: str = "demo"                   # "google" or "demo"
