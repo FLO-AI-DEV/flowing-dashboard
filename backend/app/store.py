@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from .config import SHEET_REGISTRY, Settings
+from .config import LOGISTICS_SHEETS, SHEET_REGISTRY, Settings
 from .core import parse_dates, parse_log_dates, today_ist
 from .dashboards import orders as ords
 from .dashboards import enquiries as enqs
@@ -27,6 +27,8 @@ from .dashboards import vendors as vends
 from .dashboards import po_tracker as potr
 from .dashboards import bills_no_po as bnp
 from .dashboards import purchase as purch
+from .dashboards import logistics as logi
+from .dashboards import chase
 from .sources.google import SheetAccessError
 
 KINDS = ["orders", "payments"]
@@ -436,6 +438,79 @@ class DataStore:
             with self._parsed_lock:
                 self._parsed["po_tracker"] = (version, data)
         return Dataset("po_tracker", data, body.fetched_at, version, error=body.error, stale=bool(body.error), tabs=[tab])
+
+    def dispatch_dataset(self) -> Dataset:
+        """Dispatch tracker: the sales-bill list plus the two pending lists (three small reads of one workbook)."""
+        sid = LOGISTICS_SHEETS["dispatch"]["id"]
+        try:
+            entries = [self.part(sid, logi.DATA_TAB, "A1:I80000", ttl=120),
+                       self.part(sid, logi.PENDING_PARCEL_TAB, "A1:E5000", ttl=120),
+                       self.part(sid, logi.PENDING_BILTY_TAB, "A1:D10000", ttl=120),
+                       self.part(sid, logi.DISPATCHED_TAB, "A1:B60000", ttl=120)]
+        except SheetAccessError as e:
+            return Dataset("dispatch", None, None, "", error=str(e))
+        except Exception as e:
+            return Dataset("dispatch", None, None, "", error=f"{type(e).__name__}: {e}")
+        version = _digest([e.version for e in entries] + [str(today_ist().date())])
+        with self._parsed_lock:
+            cached = self._parsed.get("dispatch")
+        if cached and cached[0] == version:
+            data = cached[1]
+        else:
+            g = [[list(r) for r in e.value] for e in entries]
+            data = logi.parse_dispatch(g[0], g[1], g[2], dispatched_grid=g[3])
+            with self._parsed_lock:
+                self._parsed["dispatch"] = (version, data)
+        err = next((e.error for e in entries if e.error), None)
+        return Dataset("dispatch", data, min(e.fetched_at for e in entries), version, error=err, stale=bool(err),
+                       tabs=[logi.DATA_TAB, logi.PENDING_PARCEL_TAB, logi.PENDING_BILTY_TAB, logi.DISPATCHED_TAB])
+
+    def contacts_dataset(self) -> Dataset:
+        """Client phone numbers (tab ALL CONTACT of the Dispatch tracker). Optional: when it cannot be read the lists simply have no call links."""
+        sid = LOGISTICS_SHEETS["dispatch"]["id"]
+        try:
+            body = self.part(sid, logi.CONTACT_TAB, "A1:C40000", ttl=1800)
+        except Exception as e:                      # noqa: BLE001 - never breaks a page
+            return Dataset("contacts", {}, None, "", error=f"{type(e).__name__}: {e}")
+        version = _digest([body.version])
+        with self._parsed_lock:
+            cached = self._parsed.get("contacts")
+        if cached and cached[0] == version:
+            data = cached[1]
+        else:
+            data = chase.parse_contacts([list(r) for r in body.value])
+            with self._parsed_lock:
+                self._parsed["contacts"] = (version, data)
+        return Dataset("contacts", data, body.fetched_at, version, error=body.error, stale=bool(body.error), tabs=[logi.CONTACT_TAB])
+
+    def parcels_dataset(self) -> Dataset:
+        """Parcel inward log. The two image-link columns (H, I) are never read: they are long and not used."""
+        sid = LOGISTICS_SHEETS["parcels"]["id"]
+        try:
+            left = self.part(sid, logi.PARCEL_TAB, "A1:G30000", ttl=300)
+            right = self.part(sid, logi.PARCEL_TAB, "J1:K30000", ttl=300)
+        except SheetAccessError as e:
+            return Dataset("parcels", None, None, "", error=str(e))
+        except Exception as e:
+            return Dataset("parcels", None, None, "", error=f"{type(e).__name__}: {e}")
+        version = _digest([left.version, right.version, str(today_ist().date())])
+        with self._parsed_lock:
+            cached = self._parsed.get("parcels")
+        if cached and cached[0] == version:
+            data = cached[1]
+        else:
+            n = max(len(left.value), len(right.value))
+            grid = []
+            for i in range(n):
+                a = list(left.value[i]) if i < len(left.value) else []
+                a += [""] * (7 - len(a)) + ["", ""]            # columns H and I (image links) are left empty
+                b = list(right.value[i]) if i < len(right.value) else []
+                grid.append(a + b)
+            data = logi.parse_parcels(grid)
+            with self._parsed_lock:
+                self._parsed["parcels"] = (version, data)
+        err = left.error or right.error
+        return Dataset("parcels", data, min(left.fetched_at, right.fetched_at), version, error=err, stale=bool(err), tabs=[logi.PARCEL_TAB])
 
     def bills_dataset(self) -> Dataset:
         """Bills without a PO + purchase by month, both tabs written by the Easy Trade sync."""

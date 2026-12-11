@@ -69,3 +69,16 @@ def test_chart_data_for_trend_and_clients():
     assert out["trend"]["series"][0]["name"] == "QC pass" and sum(out["trend"]["series"][0]["values"]) == 3
     assert sum(out["trend"]["series"][1]["values"]) == 2
     assert set(out["top_clients"]["categories"]) == {"ALPHA W.S.", "DELTA W.S."}
+
+
+def test_ops_lists_clients_to_call_with_phone_and_qc_gaps():
+    d = parse(
+        row("10/11/2026", "FW-1/2627", "01/11/2026", "ALPHA W.S.", "B1", 3, 3, "", "FWSR-1/2627", "PCS SAHI H"),
+        row("19/11/2026", "FW-2/2627", "01/11/2026", "ALPHA W.S.", "B3", 1, 1, "", "FWSR-2/2627", "PCS SAHI H"),
+        row("19/11/2026", "FW-4/2627", "01/11/2026", "DELTA W.S.", "B5", 2, "", 1, "FWSR-4/2627", "TOP CHHIKA HAI"),
+    )
+    ops = rt.returns_dashboard(d, today=TODAY, contacts={"ALPHA W.S.": "9876543210"})["ops"]
+    assert ops["calls"]["total"] == 2 and [g["name"] for g in ops["calls"]["groups"]] == ["ALPHA W.S."]
+    g = ops["calls"]["groups"][0]
+    assert g["phone"] == "9876543210" and g["items"][0]["days"] == 10 and g["items"][0]["band"] == "8-15"
+    assert ops["qc"]["total"] == 1 and ops["qc"]["groups"][0]["name"] == "DELTA W.S."          # 2 pieces back, only 1 marked fail

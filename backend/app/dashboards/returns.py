@@ -22,6 +22,7 @@ import pandas as pd
 
 from ..core import month_label, month_sort_key, norm_key, parse_dates, today_ist
 from ..tables import kpi, notice, table
+from .chase import band, groups, phone_of
 
 TAB = "Quality Check Sheet"
 POLICY_DAYS = 90         # a client may return within this many days of the bill
@@ -149,14 +150,36 @@ def pending_calls(d: pd.DataFrame) -> pd.DataFrame:
     return g.sort_values(["since", "pcs"], ascending=[False, False])
 
 
-def returns_dashboard(data, today=None, window: str = "", box: str = "", client: str = "") -> dict:
+BOX_TONE = {"0-2": "good", "3-7": "warn", "8-15": "bad", "16+": "bad"}
+
+
+def returns_ops(d: pd.DataFrame, pend: pd.DataFrame, contacts=None) -> dict:
+    """What the GR department has to do today: clients to call (QC pass, goods go back) and QC results nobody has written yet."""
+    calls = []
+    for _, r in (pend.iterrows() if len(pend) else []):
+        calls.append({"group": r["client"], "ref": r["cr"] or r["bill"] or "(no CR no.)", "line": r["reason"] or "(no reason written)",
+                      "detail": f"came back {r['received'].strftime('%d %b')} · {int(r['pcs'])} pcs" + (f" · bill {r['bill']}" if r["bill"] else ""),
+                      "days": int(r["since"]), "band": r["box"], "amount": float(r["amount"]), "pcs": int(r["pcs"]), "phone": phone_of(contacts, r["client"])})
+    qc = []
+    if len(d):
+        m = d[d["unmarked_n"] > 0].groupby("cr_key", sort=False).agg(client=("client", "first"), cr=("cr", "first"), bill=("bill", "first"), date=("date", "min"),
+                                                                       since=("since", "max"), pcs=("unmarked_n", "sum"), amount=("amount_n", "sum")).reset_index(drop=True)
+        for _, r in m.iterrows():
+            qc.append({"group": r["client"], "ref": r["cr"] or r["bill"] or "(no CR no.)", "line": "QC pass / fail not written",
+                       "detail": f"came back {r['date'].strftime('%d %b')} · {int(r['pcs'])} pcs", "days": int(r["since"]), "band": "qc", "amount": float(r["amount"]),
+                       "pcs": int(r["pcs"]), "phone": phone_of(contacts, r["client"])})
+    return {"calls": {"bands": [band(k, label, BOX_TONE[k], calls) for k, label, _lo, _hi in CALL_BOXES], "groups": groups(calls), "total": len(calls)},
+            "qc": {"bands": [band("qc", "QC result missing", "warn", qc)], "groups": groups(qc), "total": len(qc)}}
+
+
+def returns_dashboard(data, today=None, window: str = "", box: str = "", client: str = "", contacts=None) -> dict:
     today = pd.Timestamp(today).normalize() if today is not None else today_ist().normalize()
     d = data["lines"]
     base = {"title": "Sales returns", "notices": data.get("issues", []), "window": data.get("window", {}),
             "policy_days": POLICY_DAYS, "box": box if box in BOX_KEYS else ""}
     if d.empty:
         return base | {"trend": {"categories": [], "series": []}, "top_clients": {"categories": [], "series": []}, "kpis": [], "boxes": [], "pending": table(pd.DataFrame()), "months": table(pd.DataFrame()),
-                       "clients": table(pd.DataFrame()), "reasons": [], "policy": table(pd.DataFrame())}
+                       "clients": table(pd.DataFrame()), "reasons": [], "policy": table(pd.DataFrame()), "ops": returns_ops(d, pd.DataFrame(), contacts)}
     pcs, ok, bad, unm = (float(d[k].sum()) for k in ("qty", "pass_n", "fail_n", "unmarked_n"))
     pend = pending_calls(d)
     late = int((pend["since"] >= 16).sum()) if len(pend) else 0
@@ -218,6 +241,7 @@ def returns_dashboard(data, today=None, window: str = "", box: str = "", client:
     top_clients = {"categories": top["Client"].tolist(), "series": [{"name": "QC pass", "values": top["QC pass"].astype(float).tolist()},
                                                                       {"name": "QC fail", "values": top["QC fail"].astype(float).tolist()}]} if len(top) else {"categories": [], "series": []}
     return base | {
+        "ops": returns_ops(d, pend, contacts),
         "trend": trend, "top_clients": top_clients,
         "kpis": kpis, "boxes": boxes, "reasons": reasons,
         "pending": pending_tbl, "pending_total": int(len(shown)),

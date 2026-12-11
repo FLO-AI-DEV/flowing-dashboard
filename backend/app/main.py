@@ -43,6 +43,7 @@ from .dashboards import enquiries as enqs
 from .dashboards import orders as ords
 from .dashboards import payments as pays
 from .dashboards import returns as rets
+from .dashboards import logistics as logi
 from .dashboards import vendors as vends
 from .dashboards import po_tracker as potr
 from .dashboards import bills_no_po as bnp
@@ -467,13 +468,31 @@ def sales_returns(window: str = DEFAULT_RET_WINDOW, box: str = "", client: str =
     """Sales returns (GR): QC pass / fail, calls still to be made, the 90-day policy, months, clients and reasons."""
     if window not in RET_WINDOWS:
         window = DEFAULT_RET_WINDOW
-    ds = get_store().returns_dataset(window)
+    store = get_store()
+    ds, cs = store.returns_dataset(window), store.contacts_dataset()
     d = _need(ds)
     def build():
-        body = rets.returns_dashboard(d, box=box, client=client)
+        body = rets.returns_dashboard(d, box=box, client=client, contacts=cs.data)
         body["windows"] = [{"key": k, "label": v[0]} for k, v in RET_WINDOWS.items()]
         return body
-    return _envelope(_memo("returns", (ds,), [window, box, client], build), ds)
+    return _envelope(_memo("returns", (ds, cs), [window, box, client], build), ds)
+
+
+@app.get("/api/logistics/dispatch", dependencies=[Depends(require_auth)])
+def logistics_dispatch(month: str = ""):
+    """Dispatch tracker. Operations: bills billed but not sent, and bilty still owed, by transporter. Management: months, speed, transporter report."""
+    store = get_store()
+    ds, cs = store.dispatch_dataset(), store.contacts_dataset()
+    d = _need(ds)
+    return _envelope(_memo("dispatch", (ds, cs), [month], lambda: logi.dispatch_dashboard(d, month=month, contacts=cs.data)), ds)
+
+
+@app.get("/api/logistics/parcels", dependencies=[Depends(require_auth)])
+def logistics_parcels(window: str = logi.DEFAULT_PARCEL_WINDOW):
+    """Parcel inward log: what arrived at the gate, by type, transport and sender, and goods returns not yet marked received."""
+    ds = get_store().parcels_dataset()
+    d = _need(ds)
+    return _envelope(_memo("parcels", (ds,), [window], lambda: logi.parcels_dashboard(d, window=window)), ds)
 
 
 @app.get("/api/payments", dependencies=[Depends(require_auth)])

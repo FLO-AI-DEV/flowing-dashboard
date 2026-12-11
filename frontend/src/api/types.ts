@@ -350,6 +350,7 @@ export interface NudgeAllResult { sent: string[]; skipped_recent: string[]; miss
 
 export interface ReturnsData extends Envelope {
   title: string;
+  ops: { calls: ChaseSet; qc: ChaseSet };
   kpis: Kpi[];
   notices: Notice[];
   policy_days: number;
@@ -697,3 +698,36 @@ export interface InventoryData extends Envelope {
   ops: InvOps;
   mgmt: InvMgmt;
 }
+
+export interface DispatchData extends Envelope {
+  title: string;
+  notices: Notice[];
+  month: string;
+  months_options: { key: string; label: string }[];
+  ops: {
+    dispatch: ChaseSet & { cancelled: number };
+    bilty: ChaseSet & { own_left_out: number };
+    speed: SpeedStat | null;
+  };
+  mgmt: { kpis: Kpi[]; trend: SeriesChart; months: TableData; speed: TableData; transports: TableData; clients: TableData };
+}
+
+export interface ParcelsData extends Envelope {
+  title: string;
+  notices: Notice[];
+  windows: { key: string; label: string }[];
+  window: { key: string; label: string };
+  ops: ChaseSet & { older: number; today: { parcels: number; entries: number; by_type: { label: string; value: number }[]; table: TableData } };
+  mgmt: {
+    kpis: Kpi[]; trend: SeriesChart;
+    types: { label: string; value: number }[]; transports: { label: string; value: number }[]; stations: { label: string; value: number }[];
+    senders: TableData; latest: TableData;
+  };
+}
+
+/** The "who to chase" shape shared by dispatch, parcels and returns (see backend dashboards/chase.py). */
+export interface ChaseBand { key: string; label: string; tone: "good" | "warn" | "bad"; count: number; amount: number; pcs: number; parties: number; sub: string }
+export interface ChaseItem { ref: string; line: string; detail: string; days: number; band: string; amount: number; pcs?: number; phone: string }
+export interface ChaseGroup { name: string; phone: string; oldest: number; items: ChaseItem[] }
+export interface ChaseSet { bands: ChaseBand[]; groups: ChaseGroup[]; total: number }
+export interface SpeedStat { n: number; same_day: number; next_day: number; slow: number; avg_days: number; label: string }
