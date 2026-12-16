@@ -12,6 +12,7 @@ export interface Kpi {
   format: Fmt;
   hint?: string;
   tone?: Tone;
+  parts?: { label: string; value: number }[];   // a small split under the number (e.g. Logistics | By hand | FLO WING)
 }
 
 export interface Rate {
@@ -704,12 +705,14 @@ export interface DispatchData extends Envelope {
   notices: Notice[];
   month: string;
   months_options: { key: string; label: string }[];
+  history_months?: { key: string; label: string }[];
+  funnel: { kpis: Kpi[]; recon?: string; handover?: Kpi[]; unscanned: { count: number; table: TableData }; title?: string; note?: string; months?: TableData | null } | null;
   ops: {
-    dispatch: ChaseSet & { cancelled: number };
+    dispatch: ChaseSet & { cancelled: number; hand_left_out?: number };
     bilty: ChaseSet & { own_left_out: number };
     speed: SpeedStat | null;
   };
-  mgmt: { kpis: Kpi[]; trend: SeriesChart; months: TableData; speed: TableData; transports: TableData; clients: TableData };
+  mgmt: { kpis: Kpi[]; trend: SeriesChart; charts: Record<"months" | "carriers" | "clients" | "pending_bilty" | "speed", SeriesChart>; months: TableData; speed: TableData; transports: TableData; clients: TableData };
 }
 
 export interface ParcelsData extends Envelope {

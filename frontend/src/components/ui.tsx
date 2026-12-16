@@ -76,7 +76,7 @@ function AnimatedValue({ kpi }: { kpi: Kpi }) {
 export function KpiStrip({ kpis, cols, lead, onPick, picked }: { kpis: Kpi[]; cols?: number; lead?: string[]; onPick?: (id: string) => void; picked?: string }) {
   const n = cols ?? Math.min(kpis.length, kpis.length % 4 === 0 || kpis.length > 6 ? 4 : kpis.length === 5 ? 5 : 3);
   return (
-    <div className="kpis" style={{ ["--cols" as string]: n }} data-reveal>
+    <div className="kpis" style={{ ["--cols" as string]: n, ...(kpis.length % 4 === 0 ? { ["--cols-md" as string]: 2 } : {}) }} data-reveal>
       {kpis.map((k) => {
         const f = fmtKpi(k.value, k.format);
         const unit = f.unit || k.unit;
@@ -96,6 +96,11 @@ export function KpiStrip({ kpis, cols, lead, onPick, picked }: { kpis: Kpi[]; co
               {unit && !isText && <span className="u">{unit}</span>}
             </div>
             {k.hint && k.hint.length <= 38 && <div className="kpi-hint">{k.hint}</div>}
+            {k.parts && (
+              <div className="kpi-parts" aria-label="Split">
+                {k.parts.map((p) => <span key={p.label}><b className="num">{p.value.toLocaleString("en-IN")}</b> {p.label}</span>)}
+              </div>
+            )}
           </div>
         );
       })}
