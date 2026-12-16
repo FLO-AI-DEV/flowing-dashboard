@@ -24,7 +24,7 @@ export function Bands({ bands, picked, onPick, unit, money = true }: { bands: Ch
   );
 }
 
-type Sort = "old" | "money" | "count";
+type Sort = "old" | "new" | "money" | "count";
 
 /** One row per party to call; click it for its open items. Phone numbers are call links. */
 export function ChaseList({ set, band, party, item, money = true, openFirst = false }: { set: ChaseSet; band: string | null; party: string; item: string; money?: boolean; openFirst?: boolean }) {
@@ -34,10 +34,10 @@ export function ChaseList({ set, band, party, item, money = true, openFirst = fa
   const rows = set.groups
     .map((g: ChaseGroup) => {
       const its = band ? g.items.filter((i) => i.band === band) : g.items;
-      return { g, its, amount: its.reduce((a, i) => a + i.amount, 0), pcs: its.reduce((a, i) => a + (i.pcs ?? 0), 0), oldest: its.reduce((a, i) => Math.max(a, i.days), 0) };
+      return { g, its, amount: its.reduce((a, i) => a + i.amount, 0), pcs: its.reduce((a, i) => a + (i.pcs ?? 0), 0), oldest: its.reduce((a, i) => Math.max(a, i.days), 0), newest: its.reduce((a, i) => Math.min(a, i.days), Infinity) };
     })
     .filter((r) => r.its.length && (r.g.name.toLowerCase().includes(q.toLowerCase()) || r.its.some((i) => `${i.ref} ${i.line}`.toLowerCase().includes(q.toLowerCase()))));
-  rows.sort((a, b) => (sort === "money" ? (money ? b.amount - a.amount : b.pcs - a.pcs) : sort === "count" ? b.its.length - a.its.length : b.oldest - a.oldest));
+  rows.sort((a, b) => (sort === "new" ? a.newest - b.newest : sort === "money" ? (money ? b.amount - a.amount : b.pcs - a.pcs) : sort === "count" ? b.its.length - a.its.length : b.oldest - a.oldest));
   const shown = open ?? (openFirst && rows.length ? rows[0].g.name : null);
   const late = (d: number) => (d >= 8 ? "var(--neg)" : d >= 2 ? "#d9a441" : "var(--accent)");
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
@@ -47,7 +47,7 @@ export function ChaseList({ set, band, party, item, money = true, openFirst = fa
         <input className="calls-search" placeholder={`Search ${party.toLowerCase()} or ${item.toLowerCase()}…`} value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${party}`} />
         <span className="calls-sort">
           Show first:
-          <button type="button" aria-pressed={sort === "old"} onClick={() => setSort("old")}>Oldest</button>
+          <button type="button" aria-pressed={sort === "old" || sort === "new"} title="Click again to flip between oldest and newest first" onClick={() => setSort(sort === "old" ? "new" : "old")}>{sort === "new" ? "Newest ↑" : "Oldest ↓"}</button>
           <button type="button" aria-pressed={sort === "count"} onClick={() => setSort("count")}>Most {item.toLowerCase()}s</button>
           <button type="button" aria-pressed={sort === "money"} onClick={() => setSort("money")}>{money ? "Biggest amount" : "Most pieces"}</button>
         </span>
@@ -75,7 +75,7 @@ export function ChaseList({ set, band, party, item, money = true, openFirst = fa
             {isOpen && (
               <div className="vt-pos">
                 <div className="vt-pos-head"><span>{item}</span><span>{party === "Transporter" ? "Client" : "Detail"}</span><span>Details</span><span className="r">Waiting</span><span className="r">Amount</span></div>
-                {its.map((i) => (
+                {(sort === "new" ? [...its].sort((a, b) => a.days - b.days) : its).map((i) => (
                   <div key={`${i.ref}|${i.detail}`} className="vt-po" style={{ cursor: "default" }}>
                     <b>{i.ref}</b>
                     <span>{i.line}</span>

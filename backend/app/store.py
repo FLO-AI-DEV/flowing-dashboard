@@ -451,6 +451,17 @@ class DataStore:
             return Dataset("dispatch", None, None, "", error=str(e))
         except Exception as e:
             return Dataset("dispatch", None, None, "", error=f"{type(e).__name__}: {e}")
+        try:                                        # optional: the office-PC sync's "Bill tracker" (open bills and their stage); the page works without it
+            entries.append(self.part(sid, logi.TRACKER_TAB, "A1:S5000", ttl=300))
+        except Exception:                           # noqa: BLE001
+            pass
+        has_tracker = len(entries) == 5
+        try:                                        # optional: the sync's per-day history (Oct 2026 onward), for months and the whole data
+            entries.append(self.part(sid, logi.FUNNEL_TAB, "A1:K1000", ttl=300))
+        except Exception:                           # noqa: BLE001
+            pass
+        has_funnel = len(entries) == (6 if has_tracker else 5)
+        fi = len(entries) - 1
         version = _digest([e.version for e in entries] + [str(today_ist().date())])
         with self._parsed_lock:
             cached = self._parsed.get("dispatch")
@@ -458,12 +469,12 @@ class DataStore:
             data = cached[1]
         else:
             g = [[list(r) for r in e.value] for e in entries]
-            data = logi.parse_dispatch(g[0], g[1], g[2], dispatched_grid=g[3])
+            data = logi.parse_dispatch(g[0], g[1], g[2], dispatched_grid=g[3], tracker_grid=g[4] if has_tracker else None, funnel_grid=g[fi] if has_funnel else None)
             with self._parsed_lock:
                 self._parsed["dispatch"] = (version, data)
         err = next((e.error for e in entries if e.error), None)
         return Dataset("dispatch", data, min(e.fetched_at for e in entries), version, error=err, stale=bool(err),
-                       tabs=[logi.DATA_TAB, logi.PENDING_PARCEL_TAB, logi.PENDING_BILTY_TAB, logi.DISPATCHED_TAB])
+                       tabs=[logi.DATA_TAB, logi.PENDING_PARCEL_TAB, logi.PENDING_BILTY_TAB, logi.DISPATCHED_TAB] + ([logi.TRACKER_TAB] if has_tracker else []) + ([logi.FUNNEL_TAB] if has_funnel else []))
 
     def contacts_dataset(self) -> Dataset:
         """Client phone numbers (tab ALL CONTACT of the Dispatch tracker). Optional: when it cannot be read the lists simply have no call links."""

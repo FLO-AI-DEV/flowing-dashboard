@@ -31,6 +31,33 @@ def test_counts_match_the_sheets_dashbord_rules():
     assert {x["id"]: x["value"] for x in lg.dispatch_dashboard(d, today=TODAY, month="all")["mgmt"]["kpis"]}["created"] == 4
 
 
+TR_HEAD = ["Bill No", "Bill Date", "Party", "Party MobileNo", "Transport", "Transport phone", "Qty", "Net Amount", "Boxes", "Scanned at", "Picked up (Dispatch parcel tab)",
+           "Picked up on", "LR No", "LR Date", "LR entered at", "Stage", "Days in stage", "Hold reason", "Bilty received (sheet)"]
+
+
+def trow(no, date, transport="DTDC", scanned="", picked="", lr="", stage="Billed, not scanned"):
+    return [no, date, "A", "", transport, "", 5, 1000, 1, scanned, picked, "", lr, "", "", stage, 0, "", ""]
+
+
+def tracker(rows, month="open"):
+    d = lg.parse_dispatch([DATA_HEAD, bill("FW-1/2627", "10-12-2026")], [PP_HEAD], [PP_HEAD], today=TODAY, tracker_grid=[TR_HEAD, *rows])
+    return lg.dispatch_dashboard(d, today=TODAY, month=month)
+
+
+def test_bill_tracker_gives_the_current_picture_of_every_open_bill():
+    rows = [trow("FW-1", "11-12-2026", scanned="11/12/2026 10:00", picked="Yes", lr="L1", stage="LR entered"),
+            trow("FW-2", "01-12-2026", scanned="11/12/2026 10:00", stage="Scanned, pending pickup"),      # an old bill still counts
+            trow("FW-3", "11-12-2026", picked="Yes", stage="Picked up, awaiting bilty"),            # handed over without a scan
+            trow("FW-4", "11-12-2026", transport="FLO WING", stage="By hand (no LR)"),
+            trow("FW-6", "11-12-2026", stage="Cancelled")]
+    f = tracker(rows)["funnel"]
+    k = {x["id"]: x["value"] for x in f["kpis"]}
+    assert (k["f_billed"], k["f_scanned"], k["f_handed"], k["f_bilty"]) == (4, 2, 2, 1)
+    assert f["unscanned"]["count"] == 1 and f["unscanned"]["table"]["rows"][0][0] == "FW-3"
+    assert lg.dispatch_dashboard(disp([bill("FW-1/2627", "10-12-2026")]), today=TODAY)["funnel"] is None   # no tab: page still works
+    assert set(tracker(rows)["mgmt"]["charts"]) == {"months", "carriers", "clients", "pending_bilty", "speed"}
+
+
 def test_a_bill_repeated_on_the_data_sheet_counts_once_and_is_noticed():
     d = disp([bill("FW-1/2627", "10-12-2026"), bill("FW-1/2627", "10-12-2026")])
     assert len(d["bills"]) == 1
@@ -46,7 +73,7 @@ def test_open_lists_group_by_transporter_oldest_first_with_phone_and_age_bands()
              pending_bilty=[["20-11-2026", "FW-7/2627", "Y", "AARTI CARGO"], ["09-12-2026", "FW-1/2627", "ALPHA W.S.", "DTDC"], ["10-12-2026", "FW-2/2627", "OWN", "FLO WING"]])
     out = lg.dispatch_dashboard(d, today=TODAY, contacts=CONTACTS)["ops"]
     assert out["dispatch"]["total"] == 2 and out["dispatch"]["cancelled"] == 1             # the cancelled bill is not chased
-    assert {b["key"]: b["count"] for b in out["dispatch"]["bands"]} == {"d0": 0, "d1": 1, "d2": 1}
+    assert {b["key"]: b["count"] for b in out["dispatch"]["bands"]} == {"s": 0, "d0": 0, "d1": 1, "d2": 1}
     bil = out["bilty"]
     assert bil["total"] == 2 and bil["own_left_out"] == 1                                 # FLO WING has no bilty
     assert [g["name"] for g in bil["groups"]] == ["AARTI CARGO", "DTDC"]                  # the transporter with the oldest bill first
@@ -120,3 +147,36 @@ def test_parcel_station_spellings_are_merged():
 def test_sender_typed_as_dashes_is_labelled_not_written():
     d = lg.parse_parcels([PARCEL_HEAD, parcel("12/11/2026 10:00:00", sender="-------")])
     assert d["lines"]["sender"].iloc[0] == "(Sender Not Written)"
+
+
+def test_periods_come_from_the_funnel_history_with_the_logistics_by_hand_flo_wing_split():
+    head = ["Bill Date", "Bills", "Scanned", "Handed over", "LR in Easy Trade", "By hand (no LR)", "Own vehicle (FLO WING)", "Scanned by hand", "Scanned FLO WING",
+            "Handed over by hand", "Handed over FLO WING"]
+    grid = [head, ["11-12-2026", 40, 30, 20, 10, 0, 4, 0, 3, 0, 2], ["10-12-2026", 100, 90, 80, 70, 4, 6, 3, 5, 2, 4], ["30-11-2026", 50, 50, 50, 40, 0, 0, 0, 0, 0, 0]]
+    d = lg.parse_dispatch([DATA_HEAD, bill("FW-1/2627", "10-12-2026")], [PP_HEAD], [PP_HEAD], today=TODAY, funnel_grid=grid, tracker_grid=[TR_HEAD, trow("FW-1", "10-12-2026")])
+
+    def kp(period):
+        f = lg.dispatch_dashboard(d, today=TODAY, month=period)["funnel"]
+        return {k["id"]: k for k in f["kpis"]}, f
+
+    k, f = kp("today")
+    assert k["f_billed"]["value"] == 40 and [p["value"] for p in k["f_billed"]["parts"]] == [36, 0, 4] and [p["value"] for p in k["f_handed"]["parts"]] == [18, 0, 2]
+    assert kp("yesterday")[0]["f_billed"]["value"] == 100                       # TODAY is 11 Dec, so yesterday is 10 Dec
+    assert kp("7d")[0]["f_billed"]["value"] == 140 and kp("2026-11")[0]["f_billed"]["value"] == 50
+    assert kp("2026-12-10_2026-12-11")[0]["f_billed"]["value"] == 140 and kp("all")[0]["f_billed"]["value"] == 190
+    k, f = kp("7d")
+    assert "of the 92 handed over to logistics" in k["f_bilty"]["hint"]          # 100 handed - 2 by hand - 6 own vehicle: only transporter parcels get a bilty
+    assert [r[0] for r in f["months"]["rows"]] == ["Dec-2026", "Nov-2026", "All since October"] and f["handover"] is not None
+
+
+def test_chase_lists_come_from_the_bill_tracker_and_leave_out_by_hand_and_own_vehicle():
+    rows = [trow("FW-1", "09-12-2026", transport="DTDC", scanned="09/12/2026 10:00", stage="Scanned, pending pickup"),      # scanned, never picked up: chase
+            trow("FW-2", "10-12-2026", transport="DTDC", stage="Billed, not scanned"),
+            trow("FW-3", "11-12-2026", transport="DTDC", scanned="11/12/2026 09:00", stage="Scanned, pending pickup"),                                      # billed today: shown as "scanned today, waiting"
+            trow("FW-4", "05-12-2026", transport="AARTI", picked="Yes", stage="Picked up, awaiting bilty"),
+            trow("FW-5", "05-12-2026", transport="FLO WING", stage="By hand (no LR)"),                                          # own vehicle: waits for its handover like the rest
+            trow("FW-6", "05-12-2026", transport="DTDC", stage="By hand (no LR)")]                                              # hand delivery: never picked up
+    o = tracker(rows)["ops"]
+    assert o["dispatch"]["total"] == 4 and sorted(g["name"] for g in o["dispatch"]["groups"]) == ["DTDC", "FLO WING"] and o["dispatch"]["hand_left_out"] == 1
+    assert {b["key"]: b["count"] for b in o["dispatch"]["bands"]} == {"s": 2, "d0": 1, "d1": 0, "d2": 1}
+    assert o["bilty"]["total"] == 1 and o["bilty"]["groups"][0]["name"] == "AARTI" and o["bilty"]["own_left_out"] == 2

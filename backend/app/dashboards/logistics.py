@@ -22,7 +22,7 @@ import pandas as pd
 
 from ..core import parse_dates, today_ist
 from ..tables import kpi, notice, table
-from .chase import band, days_between, groups, phone_of
+from .chase import _digits, band, days_between, groups, phone_of
 
 OWN = "FLO WING"                 # our own vehicle: no bilty
 BILTY_BOXES = [("0-3", "0–3 days", 0, 3), ("4-7", "4–7 days", 4, 7), ("8-15", "8–15 days", 8, 15), ("16+", "16+ days", 16, None)]
@@ -33,6 +33,8 @@ MAX_PARCELS_PER_ENTRY = 100      # a bigger number in "no of parcel" is a typed 
 
 DATA_TAB, PENDING_PARCEL_TAB, PENDING_BILTY_TAB = "data sheet", "pending parcel", "PENDING BILTY"
 DISPATCHED_TAB, CONTACT_TAB = "Dispatch parcel", "ALL CONTACT"
+FUNNEL_TAB = "Funnel"           # written by the office-PC sync: per bill date, bills / scanned / handed over / LR in Easy Trade (history, Oct 2026 onward)
+TRACKER_TAB = "Bill tracker"    # written by the office-PC sync: one row per OPEN bill, with its stage (Easy Trade scan / LR + the team's Dispatch parcel tab)
 PARCEL_TAB = "Form Responses 1"
 PARCEL_LAST_COL = "K"
 
@@ -73,12 +75,45 @@ def _age_box(days: int) -> str:
 
 
 # --------------------------------------------------------------------------------------------------- dispatch tracker
-DISPATCH_BANDS = [("d0", "Billed today, not sent yet", "good"), ("d1", "Waiting 1 day", "warn"), ("d2", "Waiting 2+ days", "bad")]
+DISPATCH_BANDS = [("s", "Waiting for scan", "warn"), ("d0", "Scanned today, waiting", "good"), ("d1", "Scanned, waiting 1 day", "warn"), ("d2", "Scanned, waiting 2+ days", "bad")]
 BILTY_TONE = {"0-3": "good", "4-7": "warn", "8-15": "bad", "16+": "bad"}
 NO_TRANSPORT = "(transport not written)"
 
 
-def parse_dispatch(data_grid: list[list], parcel_grid: list[list], bilty_grid: list[list], today=None, dispatched_grid: list[list] | None = None) -> dict:
+def parse_funnel(grid: list[list] | None) -> pd.DataFrame:
+    """Funnel tab -> one row per bill date: bills, scanned, handed, lr, hand, own and (newer sync) how scanned / handed split by hand and FLO WING."""
+    cols = ["date", "bills", "scanned", "handed", "lr", "hand", "own", "s_hand", "s_own", "h_hand", "h_own"]
+    if not grid or len(grid) < 2:
+        return pd.DataFrame(columns=cols)
+    f = pd.DataFrame(_cells(grid, 11), columns=cols)
+    f["date"] = parse_dates(f["date"]).dt.normalize()
+    f = f[f["date"].notna()].copy()
+    for k in cols[1:]:
+        f[k] = _num(f[k])
+    f.attrs["split"] = len(grid[0]) >= 11                                   # an older sync has no split columns
+    return f.reset_index(drop=True)
+
+
+def parse_tracker(grid: list[list] | None) -> pd.DataFrame:
+    """Bill tracker tab -> one row per open bill. Empty frame when the tab is missing."""
+    cols = ["bill", "date", "party", "mobile", "transport", "tphone", "qty", "amount", "boxes", "scanned", "picked", "picked_on", "lr", "lr_date", "lr_at", "stage", "days", "hold", "bilty"]
+    if not grid or len(grid) < 2:
+        return pd.DataFrame(columns=cols)
+    t = pd.DataFrame(_cells(grid, 19), columns=cols)
+    t["bill"] = _clean(t["bill"])
+    t = t[t["bill"] != ""].copy()
+    t["date"] = parse_dates(t["date"]).dt.normalize()
+    t = t[t["date"].notna()].copy()
+    for k in ("party", "transport", "scanned", "picked", "lr", "stage", "hold", "bilty"):
+        t[k] = _clean(t[k])
+    t["picked_on"] = parse_dates(t["picked_on"]).dt.normalize()
+    for k in ("qty", "amount", "boxes", "days"):
+        t[k] = _num(t[k])
+    return t.reset_index(drop=True)
+
+
+def parse_dispatch(data_grid: list[list], parcel_grid: list[list], bilty_grid: list[list], today=None, dispatched_grid: list[list] | None = None,
+                   tracker_grid: list[list] | None = None, funnel_grid: list[list] | None = None) -> dict:
     today = pd.Timestamp(today).normalize() if today is not None else today_ist().normalize()
     issues = []
     head = [str(c).strip().lower() for c in (data_grid[0] if data_grid else [])]
@@ -129,7 +164,156 @@ def parse_dispatch(data_grid: list[list], parcel_grid: list[list], bilty_grid: l
         x["sent"] = parse_dates(x["sent"]).dt.normalize()
         dd = x[x["sent"].notna()]
     return {"bills": b.reset_index(drop=True), "pending_parcel": pp.reset_index(drop=True), "pending_bilty": pb.reset_index(drop=True),
-            "dispatched": dd.reset_index(drop=True), "issues": issues}
+            "dispatched": dd.reset_index(drop=True), "tracker": parse_tracker(tracker_grid), "funnel": parse_funnel(funnel_grid), "issues": issues}
+
+
+TRACKER_SCOPES = [("open", "All open bills"), ("today", "Today"), ("7d", "Last 7 days"), ("14d", "Last 14 days")]
+
+
+def tracker_block(t: pd.DataFrame, scope: str = "open", today=None) -> dict | None:
+    """The current picture, straight from the Bill tracker tab (every open bill, whatever day it was billed): four steps and one alert.
+    Billed -> scanned for dispatch (Easy Trade) -> handed over to logistics (the team's Dispatch parcel tab) -> bilty received (LR in Easy Trade, or the bilty tab).
+    A bill leaves the tracker a week after its LR, so these are open bills only."""
+    if t is None or t.empty:
+        return None
+    t = t[t["stage"] != "Cancelled"]
+    today = pd.Timestamp(today).normalize() if today is not None else today_ist().normalize()
+    allt = t
+    if scope == "today":
+        t = t[t["date"] == t.loc[t["date"] <= today, "date"].max()]            # the latest billing day (a Sunday shows Saturday)
+    elif scope in ("7d", "14d"):
+        t = t[t["date"] > today - pd.Timedelta(days=int(scope[:-1]))]
+    if t.empty:
+        return None
+    n = len(t)
+    own = t["transport"].str.upper().eq(OWN)
+    hand = t["stage"].eq("By hand (no LR)")
+    sent = ~own & ~hand                                                     # goes by transport: it is handed over and gets a bilty
+    scanned = t["scanned"] != ""
+    got = (t["lr"] != "") | t["bilty"].str.lower().eq("yes")
+    handed = t["picked"].str.lower().eq("yes") | got                        # an LR or bilty means it left, even if nobody typed it on the Dispatch parcel tab
+    unscanned = handed & ~scanned & sent
+    n_sent = int(sent.sum())
+    hand_only = hand & ~own
+    s_nh_sent, s_nh_other, h_ns_all = int((scanned & ~handed & ~hand_only).sum()), int((scanned & ~handed & hand_only).sum()), int((handed & ~scanned).sum())
+    recon = (f"Scanned {int(scanned.sum()):,} − handed over {int(handed.sum()):,} = {int(scanned.sum() - handed.sum()):,}: {s_nh_sent} scanned and waiting for pickup, "
+             f"{s_nh_other} by hand (never picked up), less {h_ns_all} handed over without a scan.")
+    to_logistics = int((handed & sent).sum())                              # bilty comes only for parcels a transporter has; by hand and FLO WING have none
+    recon += (f"\nBilty received {int((got & sent).sum()):,} of {to_logistics:,} handed over to logistics (by hand and FLO WING have no bilty): "
+              f"{int((sent & handed & ~got).sum())} still to come.")
+    # the handover rhythm, always over every open bill: what is waiting for pickup now, and what went out today / yesterday
+    a_own = allt["transport"].str.upper().eq(OWN)
+    a_hand = allt["stage"].eq("By hand (no LR)") & ~a_own
+    a_got = (allt["lr"] != "") | allt["bilty"].str.lower().eq("yes")
+    a_handed = allt["picked"].str.lower().eq("yes") | a_got
+    wait_pick = (allt["scanned"] != "") & ~a_handed & ~a_hand
+    scan_day = parse_dates(allt["scanned"].str.slice(0, 10)).dt.normalize()
+    wp_today = int((wait_pick & (allt["date"] == today)).sum())
+    done_today, done_yday = int((allt["picked_on"] == today).sum()), int((allt["picked_on"] == today - pd.Timedelta(days=1)).sum())
+    left_yday = int((wait_pick & (scan_day < today)).sum())                  # scanned by yesterday and still not out: what yesterday did not manage
+    todo_today = done_today + int(wait_pick.sum())
+    todo_yday = done_yday + left_yday
+    handover = [
+        kpi("Handed over today", f"{done_today} / {todo_today}", fmt="text", hint=f"estimate: {todo_today - done_today} still to go · {wp_today} billed today + {int(wait_pick.sum()) - wp_today} older, scanned and waiting",
+            tone="warn" if todo_today - done_today else None, id="h_today"),
+        kpi("Handed over yesterday", f"{done_yday} / {todo_yday}", fmt="text", hint=f"{left_yday} of yesterday's still waiting" if left_yday else "everything ready yesterday went out", tone="warn" if left_yday else None, id="h_yday"),
+    ]
+    x = t[unscanned].sort_values(["date", "bill"], ascending=[False, False])
+    d = pd.DataFrame({"Bill": x["bill"], "Bill date": x["date"].dt.strftime("%d %b"), "Party": x["party"], "Transport": x["transport"], "Boxes": x["boxes"].astype(int), "Stage": x["stage"]})
+    byhand = hand & ~own
+
+    def split(mask: pd.Series) -> list[dict]:
+        """Where a count goes: to a logistics transporter, by hand, or on our own FLO WING vehicle."""
+        return [{"label": "Logistics", "value": int((mask & ~own & ~byhand).sum())}, {"label": "By hand", "value": int((mask & byhand).sum())}, {"label": "FLO WING", "value": int((mask & own).sum())}]
+
+    kpis = [
+        kpi("Billed", n, hint="open bills", id="f_billed"),
+        kpi("Scanned for dispatch", int(scanned.sum()), hint=f"{_pct(int(scanned.sum()), n)}% of billed · Easy Trade", id="f_scanned"),
+        kpi("Handed over to logistics", int(handed.sum()), hint=f"{_pct(int(handed.sum()), n)}% of billed · Dispatch parcel tab or LR", id="f_handed"),
+        kpi("Bilty received", int((got & sent).sum()), hint=f"{_pct(int((got & sent).sum()), int((handed & sent).sum()))}% of the {int((handed & sent).sum()):,} handed over to logistics", id="f_bilty"),
+    ]
+    for k, m in zip(kpis, (pd.Series(True, index=t.index), scanned, handed)):
+        k["parts"] = split(m)
+    return {"kpis": kpis, "recon": recon, "handover": handover, "unscanned": {"count": int(unscanned.sum()), "table": table(d.reset_index(drop=True), sort=False, title="Handed over, not scanned", fmt={c: "text" for c in d.columns if c != "Boxes"})}}
+
+
+def history_months(f: pd.DataFrame | None) -> list[tuple[str, str]]:
+    if f is None or f.empty:
+        return []
+    return [(k, _month_label(k)) for k in sorted(f["date"].dt.strftime("%Y-%m").unique(), reverse=True)]
+
+
+PERIODS = [("today", "Today"), ("yesterday", "Yesterday"), ("7d", "Last 7 days"), ("30d", "Last 30 days"), ("all", "All since October")]
+
+
+def _select_days(f: pd.DataFrame, period: str, today) -> tuple[pd.DataFrame, str]:
+    today = pd.Timestamp(today).normalize()
+    d = f["date"]
+    if period == "today":
+        day = d[d <= today].max()
+        return f[d == day], ("Today" if day == today else f"Latest billing day, {day.strftime('%d %b')}")
+    if period == "yesterday":
+        y = today - pd.Timedelta(days=1)
+        return f[d == y], f"Yesterday, {y.strftime('%d %b')}"
+    if period in ("7d", "30d"):
+        n = int(period[:-1])
+        return f[d > today - pd.Timedelta(days=n)], f"Last {n} days"
+    if period == "all":
+        return f, "All since October"
+    if "_" in period:                                                      # a custom range: 2026-12-01_2026-12-10
+        try:
+            a, b = (pd.Timestamp(x) for x in period.split("_", 1))
+            return f[(d >= a) & (d <= b)], f"{a.strftime('%d %b')} – {b.strftime('%d %b %Y')}"
+        except Exception:                                                  # noqa: BLE001
+            pass
+    return f[d.dt.strftime("%Y-%m") == period], _month_label(period) if len(period) == 7 else period
+
+
+def period_block(f: pd.DataFrame | None, period: str, today, tracker: pd.DataFrame | None) -> dict | None:
+    """From bill to transport for the bills made in the chosen period (read from the sync's per-day Funnel tab, which keeps closed bills too):
+    billed -> scanned for dispatch -> handed over to logistics -> bilty received, each split Logistics | By hand | FLO WING.
+    The handover strip and the 'handed over without a scan' list come from the Bill tracker (open bills)."""
+    if f is None or f.empty:
+        return None
+    sel, label = _select_days(f, period, today)
+    tb = tracker_block(tracker, "open", today) if tracker is not None and not tracker.empty else None
+    months_tbl = _funnel_months(f)
+    out = {"title": f"Where the bills are · {label}", "months": months_tbl, "handover": tb["handover"] if tb else None, "unscanned": tb["unscanned"] if tb else {"count": 0, "table": table(pd.DataFrame())},
+           "note": "Bills made in this period and how far they have got, closed bills included (Easy Trade scans and LRs, the Dispatch parcel tab for hand-overs). History starts October 2026, when scanning began.",
+           "kpis": [], "recon": ""}
+    if sel.empty:
+        return out
+    n = int(sel["bills"].sum())
+    sc, hd, lr = (int(sel[k].sum()) for k in ("scanned", "handed", "lr"))
+    hand, own = int(sel["hand"].sum()), int(sel["own"].sum())
+    split = f.attrs.get("split", False)
+
+    def parts(total: int, h: int, o: int):
+        return [{"label": "Logistics", "value": total - h - o}, {"label": "By hand", "value": h}, {"label": "FLO WING", "value": o}] if split else None
+
+    s_h, s_o, h_h, h_o = (int(sel[k].sum()) for k in ("s_hand", "s_own", "h_hand", "h_own"))
+    to_log = hd - h_h - h_o if split else max(hd - hand - own, lr)         # parcels a transporter has: only these get a bilty
+    kpis = [
+        kpi("Billed", n, hint=f"{int(sel['date'].nunique())} billing day{'s' if sel['date'].nunique() != 1 else ''}", id="f_billed"),
+        kpi("Scanned for dispatch", sc, hint=f"{_pct(sc, n)}% of billed · Easy Trade", id="f_scanned"),
+        kpi("Handed over to logistics", hd, hint=f"{_pct(hd, n)}% of billed · Dispatch parcel tab or LR", id="f_handed"),
+        kpi("Bilty received", lr, hint=f"{_pct(lr, to_log)}% of the {to_log:,} handed over to logistics", id="f_bilty"),
+    ]
+    for k, (t, h, o) in zip(kpis, ((n, hand, own), (sc, s_h, s_o), (hd, h_h, h_o), (0, 0, 0))):
+        if k["id"] != "f_bilty" and (p := parts(t, h, o)):
+            k["parts"] = p
+    out["kpis"] = kpis
+    out["recon"] = f"Bilty received {lr:,} of {to_log:,} handed over to logistics (by hand and FLO WING have no bilty): {max(to_log - lr, 0):,} still to come."
+    return out
+
+
+def _funnel_months(f: pd.DataFrame) -> dict:
+    g = f.assign(m=f["date"].dt.strftime("%Y-%m")).groupby("m").sum(numeric_only=True).sort_index(ascending=False)
+    rows = pd.DataFrame({"Month": [_month_label(k) for k in g.index], "Billed": g["bills"].astype(int).values, "Scanned": g["scanned"].astype(int).values,
+                         "Handed over": g["handed"].astype(int).values, "Bilty received": g["lr"].astype(int).values,
+                         "By hand": g["hand"].astype(int).values, "FLO WING": g["own"].astype(int).values})
+    tot = {"Month": "All since October"} | {c: int(rows[c].sum()) for c in rows.columns if c != "Month"}
+    return table(pd.concat([rows, pd.DataFrame([tot])], ignore_index=True), sort=False, title="Month by month", fmt={"Month": "text"})
 
 
 def _month_key(ts) -> str:
@@ -164,14 +348,45 @@ def _bill_line(date, qty, boxes) -> str:
     return " · ".join(b for b in bits if b)
 
 
+def _tracker_chase(t: pd.DataFrame, contacts: dict | None, today):
+    """Who to chase, from the Bill tracker. "Billed, not dispatched": every bill not handed over yet: not scanned yet, or scanned and waiting for pickup (by age).
+    "Bilty still to come": handed over, no bilty yet, counted from the day it was handed over. By hand and FLO WING bills are never chased."""
+    cancelled = int((t["stage"] == "Cancelled").sum())
+    own = t["transport"].str.upper().eq(OWN)
+    hand_only = t["stage"].eq("By hand (no LR)") & ~own                      # hand delivery: no pickup, no bilty
+    live = t[(t["stage"] != "Cancelled") & ~hand_only]
+    own_left = int((t["stage"].eq("By hand (no LR)")).sum())               # by hand + FLO WING: no bilty to chase
+
+    def item(r, band_key, days, extra=""):
+        phone = _digits(r["mobile"]) or phone_of(contacts, r["party"])
+        bits = [_bill_line(r["date"], r["qty"], r["boxes"])]
+        if extra:
+            bits.append(extra)
+        return {"group": r["transport"] or NO_TRANSPORT, "ref": r["bill"], "line": r["party"], "detail": " · ".join(b for b in bits if b), "days": int(days),
+                "band": band_key, "amount": float(r["amount"] or 0), "phone": phone}
+
+    d_items, b_items = [], []
+    for _, r in live.iterrows():
+        not_out = r["picked"].lower() != "yes" and r["lr"] == "" and r["stage"] in ("Billed, not scanned", "Scanned, pending pickup", "By hand (no LR)")
+        if not_out:                                                        # not handed over yet (FLO WING bills are in the By hand stage, so look at the scan itself)
+            days = max((today - r["date"]).days, 0)
+            unscanned = r["scanned"] == ""
+            key = "s" if unscanned else "d0" if days == 0 else "d1" if days == 1 else "d2"
+            d_items.append(item(r, key, days, " · ".join(x for x in (("not scanned yet" if unscanned else "scanned"), r["hold"]) if x)))
+        elif r["stage"] == "Picked up, awaiting bilty":
+            days = int(r["days"])
+            b_items.append(item(r, _age_box(days), days, "handed over, no bilty yet"))
+    return d_items, b_items, cancelled, own_left, int(hand_only.sum())
+
+
 def dispatch_dashboard(data: dict, today=None, month: str = "", contacts: dict | None = None) -> dict:
     today = pd.Timestamp(today).normalize() if today is not None else today_ist().normalize()
     b, pp, pb, dd = data["bills"], data["pending_parcel"], data["pending_bilty"], data.get("dispatched", pd.DataFrame())
     base = {"title": "Dispatch & bilty", "notices": list(data.get("issues", []))}
     if b.empty:
         empty = table(pd.DataFrame())
-        return base | {"months_options": [], "month": "", "ops": {"dispatch": {"bands": [], "groups": [], "total": 0}, "bilty": {"bands": [], "groups": [], "total": 0}, "speed": None},
-                       "mgmt": {"kpis": [], "trend": {"categories": [], "series": []}, "months": empty, "transports": empty, "clients": empty, "speed": empty}}
+        return base | {"funnel": None, "history_months": [], "months_options": [], "month": "", "ops": {"dispatch": {"bands": [], "groups": [], "total": 0}, "bilty": {"bands": [], "groups": [], "total": 0}, "speed": None},
+                       "mgmt": {"kpis": [], "trend": {"categories": [], "series": []}, "charts": {}, "months": empty, "transports": empty, "clients": empty, "speed": empty}}
     info = b.set_index("bill")[["qty", "boxes", "amount", "party"]].to_dict("index")
     info = {k: v for k, v in info.items()}
 
@@ -183,16 +398,22 @@ def dispatch_dashboard(data: dict, today=None, month: str = "", contacts: dict |
         return {"group": r["transport"] or NO_TRANSPORT, "ref": r["bill"], "line": client, "detail": line + (f" · {note}" if note else ""), "days": int(days),
                 "band": band_key, "amount": float(meta.get("amount") or 0), "phone": phone_of(contacts, client)}
 
-    # ---- operations: what is open today, whatever month the bill is from
-    live = pp[~pp["cancel"]]
-    d_items = [item(r, "d0" if r["days"] <= 0 else "d1" if r["days"] == 1 else "d2", r["days"]) for _, r in live.iterrows()]
-    open_pb = pb[~pb["own"]]
-    b_items = [item(r, _age_box(int(r["days"])), r["days"]) for _, r in open_pb.iterrows()]
+    # ---- operations: what is open today, whatever month the bill is from. Read from the Bill tracker (Easy Trade + the Dispatch parcel tab),
+    # not from the hand-kept pending tabs; those are only the fallback when the tracker tab is missing.
+    tr = data.get("tracker")
+    if tr is not None and not tr.empty:
+        d_items, b_items, cancelled, own_left, hand_left = _tracker_chase(tr, contacts, today)
+    else:
+        live = pp[~pp["cancel"]]
+        d_items = [item(r, "d0" if r["days"] <= 0 else "d1" if r["days"] == 1 else "d2", r["days"]) for _, r in live.iterrows()]
+        open_pb = pb[~pb["own"]]
+        b_items = [item(r, _age_box(int(r["days"])), r["days"]) for _, r in open_pb.iterrows()]
+        cancelled, own_left, hand_left = int(pp["cancel"].sum()), int(pb["own"].sum()), 0
     ops = {
         "dispatch": {"bands": [band(k, label, tone, d_items) for k, label, tone in DISPATCH_BANDS], "groups": groups(d_items, False), "total": len(d_items),
-                     "cancelled": int(pp["cancel"].sum())},
+                     "cancelled": cancelled, "hand_left_out": hand_left},
         "bilty": {"bands": [band(k, label, BILTY_TONE[k], b_items) for k, label, _lo, _hi in BILTY_BOXES], "groups": groups(b_items, False), "total": len(b_items),
-                  "own_left_out": int(pb["own"].sum())},
+                  "own_left_out": own_left},
     }
     sp = _speed(b, dd)
     recent = sp[sp["date"] >= today - pd.Timedelta(days=30)]
@@ -201,6 +422,8 @@ def dispatch_dashboard(data: dict, today=None, month: str = "", contacts: dict |
     # ---- management: by month
     keys = sorted({_month_key(d) for d in b["date"]}, reverse=True)
     options = [{"key": "all", "label": "All months"}] + [{"key": k, "label": _month_label(k)} for k in keys]
+    month_in = month
+    scope = month if month in dict(TRACKER_SCOPES) else "open"                 # Operations passes its period here
     month = month if month in {o["key"] for o in options} else keys[0]
     in_p = (lambda s: pd.Series(True, index=s.index)) if month == "all" else (lambda s: s.dt.strftime("%Y-%m") == month)
     bp, ppp, pbp = b[in_p(b["date"])], pp[in_p(pp["date"])], pb[in_p(pb["date"])]
@@ -250,14 +473,26 @@ def dispatch_dashboard(data: dict, today=None, month: str = "", contacts: dict |
     cg = bp.groupby("party").agg(Bills=("bill", "count"), Pieces=("qty", "sum"), Value=("amount", "sum")).reset_index().rename(columns={"party": "Client", "Value": "Value ₹"})
     cg["% of value"] = cg["Value ₹"].map(lambda v: _pct(v, float(bp["amount"].sum())))
     cg = cg.sort_values("Value ₹", ascending=False).head(25)
+    def hb(df: pd.DataFrame, name: str, val: str, n: int = 10) -> dict:
+        d = df.sort_values(val, ascending=False).head(n).iloc[::-1]
+        return {"categories": [str(x) for x in d[name]], "series": [{"name": val, "values": [float(v) for v in d[val]]}]}
+
+    mm = pd.DataFrame(mrows).head(6).iloc[::-1] if mrows else pd.DataFrame(columns=["Month", "Dispatched", "Pending dispatch", "Bilty received", "Pending bilty"])
+    charts = {
+        "months": {"categories": list(mm["Month"]), "series": [{"name": "Dispatched", "values": [float(v) for v in mm["Dispatched"]]}, {"name": "Pending dispatch", "values": [float(v) for v in mm["Pending dispatch"]]}]},
+        "carriers": hb(tg, "Transport", "Bills") if len(tg) else {"categories": [], "series": []},
+        "clients": hb(cg, "Client", "Value ₹") if len(cg) else {"categories": [], "series": []},
+        "pending_bilty": hb(tg[tg["Bilty pending"] > 0], "Transport", "Bilty pending") if len(tg[tg["Bilty pending"] > 0]) else {"categories": [], "series": []},
+        "speed": {"categories": [r["Month"] for r in srows[:6]][::-1], "series": [{"name": nm, "values": [float(r[k]) for r in srows[:6]][::-1]} for nm, k in (("Same day", "Same day %"), ("Next day", "Next day %"), ("2+ days", "2+ days %"))]},
+    }
     mgmt = {
-        "kpis": kpis, "trend": trend,
+        "kpis": kpis, "trend": trend, "charts": charts,
         "months": table(pd.DataFrame(mrows), sort=False, title="By month", fmt={"Month": "text"}),
         "speed": table(pd.DataFrame(srows), sort=False, title="How fast bills are dispatched", fmt={"Month": "text", "Same day %": "pct", "Next day %": "pct", "2+ days %": "pct", "Average days": "dec"}) if srows else table(pd.DataFrame()),
         "transports": table(tg, sort=False, title="Transporter report", fmt={"Transport": "text", "% share": "pct", "Pieces per box": "dec", "Bilty back %": "pct"}),
         "clients": table(cg, sort=False, title="Biggest clients by bill value", fmt={"Client": "text", "Value ₹": "inr", "% of value": "pct"}),
     }
-    return base | {"months_options": options, "month": month, "ops": ops, "mgmt": mgmt}
+    return base | {"months_options": options, "month": month, "ops": ops, "mgmt": mgmt, "history_months": [{"key": k, "label": l} for k, l in history_months(data.get("funnel"))], "funnel": period_block(data.get("funnel"), month_in or "7d", today, data.get("tracker")) or tracker_block(data.get("tracker"), "open", today), "scope": scope}
 
 
 # --------------------------------------------------------------------------------------------------- parcel inward log

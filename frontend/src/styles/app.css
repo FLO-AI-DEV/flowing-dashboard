@@ -1554,7 +1554,7 @@ a.alert:hover {
     grid-column: span 12;
   }
   .kpis {
-    grid-template-columns: repeat(min(var(--cols, 4), 3), minmax(0, 1fr));
+    grid-template-columns: repeat(var(--cols-md, min(var(--cols, 4), 3)), minmax(0, 1fr));
   }
   .alerts .alert,
   .alerts[data-n] .alert {
@@ -2196,3 +2196,38 @@ button.perf-card.is-set { outline: 2px solid var(--accent); outline-offset: 1px;
 .action-area { margin: 0 0 4px; font-size: var(--t-md, 15px); font-weight: 700; color: var(--ink); }
 .action-area span { margin-left: 8px; font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
 .action-areas .show-all { margin-top: 6px; }
+
+/* A single drop-down with its name above it (Dispatch period / month): fixed width so it never stretches or wraps. */
+.pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0 0 14px;
+}
+.pick > span {
+  font-size: var(--t-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pick select.field {
+  width: 240px;
+  max-width: 100%;
+}
+
+/* The Logistics | By hand | FLO WING split under a headline number */
+.kpi-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.kpi-parts b {
+  color: var(--ink);
+  font-weight: 600;
+}
