@@ -18,6 +18,9 @@ export function Bands({ bands, picked, onPick, unit, money = true }: { bands: Ch
           <span className="band-val">
             {b.count ? `${money && b.amount ? `${inrShort(b.amount)} · ` : !money && b.pcs ? `${n(b.pcs)} pcs · ` : ""}${b.parties} ${b.parties === 1 ? "party" : "parties"}` : "nothing open"}
           </span>
+          {b.parts && b.count > 0 && (
+            <span className="kpi-parts">{b.parts.map((p) => <span key={p.label}><b className="num">{n(p.value)}</b> {p.label}</span>)}</span>
+          )}
         </button>
       ))}
     </div>

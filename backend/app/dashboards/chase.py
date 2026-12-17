@@ -17,8 +17,12 @@ import pandas as pd
 def band(key: str, label: str, tone: str, items: list[dict], sub: str = "") -> dict:
     """tone: good | warn | bad. Counts and money come from the items that fall in the band."""
     mine = [i for i in items if i["band"] == key]
-    return {"key": key, "label": label, "tone": tone, "count": len(mine), "amount": float(sum(i.get("amount") or 0 for i in mine)),
-            "pcs": int(sum(i.get("pcs") or 0 for i in mine)), "parties": len({i["group"] for i in mine}), "sub": sub}
+    out = {"key": key, "label": label, "tone": tone, "count": len(mine), "amount": float(sum(i.get("amount") or 0 for i in mine)),
+           "pcs": int(sum(i.get("pcs") or 0 for i in mine)), "parties": len({i["group"] for i in mine}), "sub": sub}
+    kinds = [k for k in dict.fromkeys(i["kind"] for i in items if i.get("kind"))]          # items may say how they travel (Logistics | FLO WING)
+    if kinds:
+        out["parts"] = [{"label": k, "value": sum(1 for i in mine if i.get("kind") == k)} for k in kinds]
+    return out
 
 
 def groups(items: list[dict], group_phone: bool = True) -> list[dict]:

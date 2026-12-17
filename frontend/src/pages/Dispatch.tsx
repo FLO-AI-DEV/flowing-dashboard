@@ -96,7 +96,7 @@ export default function Dispatch() {
                     title="Chase the transporters"
                     sub="Every open bill, whatever day it was billed. Click a box, then a transporter. Nothing opens until you do."
                     sets={[
-                      { id: "dispatch", title: "Billed, not dispatched", sub: `Every bill not handed over to logistics yet (from the Bill tracker): not scanned yet, or scanned and waiting for pickup, by days since billing. FLO WING (own vehicle) bills are included; hand deliveries (${ops.dispatch.hand_left_out ?? 0}) never get a pickup and are left out.${ops.dispatch.cancelled ? ` ${ops.dispatch.cancelled} cancelled are left out.` : ""}`, set: ops.dispatch, party: "Transporter", item: "Bill", unit: "bills", empty: "Everything billed has been dispatched." },
+                      { id: "dispatch", title: "Billed, not dispatched", sub: `Every bill not handed over to logistics yet (from the Bill tracker): not scanned yet, or scanned and waiting for pickup, by when it was scanned (a bill not scanned yet counts from its bill date). FLO WING (own vehicle) bills are included; hand deliveries (${ops.dispatch.hand_left_out ?? 0}) never get a pickup and are left out.${ops.dispatch.cancelled ? ` ${ops.dispatch.cancelled} cancelled are left out.` : ""}`, set: ops.dispatch, party: "Transporter", item: "Bill", unit: "bills", empty: "Everything billed has been dispatched." },
                       { id: "bilty", title: "Bilty still to come", sub: `Handed over to logistics, but no bilty or LR yet, counted from the day it was handed over (bills not handed over yet are in the box above). FLO WING and hand deliveries (${ops.bilty.own_left_out}) have no bilty and are left out.`, set: ops.bilty, party: "Transporter", item: "Bill", unit: "bills", empty: "No bilty is waiting." },
                     ]}
                   />
@@ -114,7 +114,7 @@ export default function Dispatch() {
                       )}
                       {d.funnel.unscanned.count > 0 && (
                         <div style={{ marginTop: 12 }}>
-                          <button type="button" className="fbtn" aria-pressed={picked === "u"} onClick={() => setPicked(picked === "u" ? "" : "u")} style={{ borderColor: "var(--neg)", color: "var(--neg)", whiteSpace: "nowrap", width: "auto", height: "auto", display: "inline-block", padding: "6px 14px", lineHeight: 1.4 }}>
+                          <button type="button" className="fbtn" aria-pressed={picked === "u"} onClick={() => setPicked(picked === "u" ? "" : "u")} style={{ borderColor: "var(--neg)", color: "var(--neg)", whiteSpace: "nowrap", maxWidth: "none", width: "auto", height: "auto", display: "inline-block", padding: "6px 14px", lineHeight: 1.4 }}>
                             {d.funnel.unscanned.count} handed over without being scanned: {picked === "u" ? "hide" : "show"} the bills
                           </button>
                           {picked === "u" && <div style={{ marginTop: 10 }}><DataTable table={d.funnel.unscanned.table} name="flo-wing-dispatch-unscanned" maxRows={25} titleCaseFirst={false} /></div>}
