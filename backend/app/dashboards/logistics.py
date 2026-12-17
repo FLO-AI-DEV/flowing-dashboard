@@ -75,7 +75,7 @@ def _age_box(days: int) -> str:
 
 
 # --------------------------------------------------------------------------------------------------- dispatch tracker
-DISPATCH_BANDS = [("s", "Waiting for scan", "warn"), ("d0", "Scanned today, waiting", "good"), ("d1", "Scanned, waiting 1 day", "warn"), ("d2", "Scanned, waiting 2+ days", "bad")]
+DISPATCH_BANDS = [("s", "Waiting for scan", "warn"), ("d0", "Scanned today, waiting", "good"), ("d1", "Scanned yesterday, waiting", "warn"), ("d2", "Scanned 2+ days ago, waiting", "bad")]
 BILTY_TONE = {"0-3": "good", "4-7": "warn", "8-15": "bad", "16+": "bad"}
 NO_TRANSPORT = "(transport not written)"
 
@@ -303,7 +303,19 @@ def period_block(f: pd.DataFrame | None, period: str, today, tracker: pd.DataFra
         if k["id"] != "f_bilty" and (p := parts(t, h, o)):
             k["parts"] = p
     out["kpis"] = kpis
-    out["recon"] = f"Bilty received {lr:,} of {to_log:,} handed over to logistics (by hand and FLO WING have no bilty): {max(to_log - lr, 0):,} still to come."
+    gap = sc - hd
+    line = ""
+    if tracker is not None and not tracker.empty and gap > 0:               # where the scanned-but-not-handed-over bills of this period are now, by when they were scanned
+        t = tracker[~tracker["stage"].str.startswith("Cancel")]
+        t = t[t["date"].isin(sel["date"])]
+        out_ = t["picked"].str.lower().eq("yes") | (t["lr"] != "") | t["bilty"].str.lower().eq("yes")
+        w = t[(t["scanned"] != "") & ~out_ & ~(t["stage"].eq("By hand (no LR)") & ~t["transport"].str.upper().eq(OWN))]
+        sd = (pd.Timestamp(today).normalize() - parse_dates(w["scanned"].str.slice(0, 10)).dt.normalize()).dt.days
+        a, b, c = int((sd <= 0).sum()), int((sd == 1).sum()), int((sd >= 2).sum())
+        rest = gap - (a + b + c)
+        line = (f"Scanned {sc:,} − handed over {hd:,} = {gap:,}: {a} scanned today and waiting for pickup, {b} scanned yesterday, {c} scanned earlier"
+                + (f", {rest} by hand or otherwise not in the list." if rest > 0 else f", less {-rest} handed over without being scanned." if rest < 0 else ".") + "\n")
+    out["recon"] = line + f"Bilty received {lr:,} of {to_log:,} handed over to logistics (by hand and FLO WING have no bilty): {max(to_log - lr, 0):,} still to come."
     return out
 
 
@@ -363,19 +375,20 @@ def _tracker_chase(t: pd.DataFrame, contacts: dict | None, today):
         if extra:
             bits.append(extra)
         return {"group": r["transport"] or NO_TRANSPORT, "ref": r["bill"], "line": r["party"], "detail": " · ".join(b for b in bits if b), "days": int(days),
-                "band": band_key, "amount": float(r["amount"] or 0), "phone": phone}
+                "band": band_key, "amount": float(r["amount"] or 0), "phone": phone, "kind": "FLO WING" if r["transport"].upper() == "FLO WING" else "Logistics"}
 
     d_items, b_items = [], []
     for _, r in live.iterrows():
         not_out = r["picked"].lower() != "yes" and r["lr"] == "" and r["stage"] in ("Billed, not scanned", "Scanned, pending pickup", "By hand (no LR)")
         if not_out:                                                        # not handed over yet (FLO WING bills are in the By hand stage, so look at the scan itself)
-            days = max((today - r["date"]).days, 0)
             unscanned = r["scanned"] == ""
+            since = r["date"] if unscanned else pd.to_datetime(r["scanned"][:10], dayfirst=True, errors="coerce")   # a scanned bill waits from its scan, not from its bill date
+            days = max((today - (r["date"] if pd.isna(since) else since)).days, 0)
             key = "s" if unscanned else "d0" if days == 0 else "d1" if days == 1 else "d2"
             d_items.append(item(r, key, days, " · ".join(x for x in (("not scanned yet" if unscanned else "scanned"), r["hold"]) if x)))
         elif r["stage"] == "Picked up, awaiting bilty":
             days = int(r["days"])
-            b_items.append(item(r, _age_box(days), days, "handed over, no bilty yet"))
+            b_items.append({k: v for k, v in item(r, _age_box(days), days, "handed over, no bilty yet").items() if k != "kind"})
     return d_items, b_items, cancelled, own_left, int(hand_only.sum())
 
 

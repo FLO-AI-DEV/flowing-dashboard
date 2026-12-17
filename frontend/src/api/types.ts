@@ -729,8 +729,8 @@ export interface ParcelsData extends Envelope {
 }
 
 /** The "who to chase" shape shared by dispatch, parcels and returns (see backend dashboards/chase.py). */
-export interface ChaseBand { key: string; label: string; tone: "good" | "warn" | "bad"; count: number; amount: number; pcs: number; parties: number; sub: string }
-export interface ChaseItem { ref: string; line: string; detail: string; days: number; band: string; amount: number; pcs?: number; phone: string }
+export interface ChaseBand { key: string; label: string; tone: "good" | "warn" | "bad"; count: number; amount: number; pcs: number; parties: number; sub: string; parts?: { label: string; value: number }[] }
+export interface ChaseItem { ref: string; line: string; detail: string; days: number; band: string; amount: number; pcs?: number; phone: string; kind?: string }
 export interface ChaseGroup { name: string; phone: string; oldest: number; items: ChaseItem[] }
 export interface ChaseSet { bands: ChaseBand[]; groups: ChaseGroup[]; total: number }
 export interface SpeedStat { n: number; same_day: number; next_day: number; slow: number; avg_days: number; label: string }
