@@ -57,10 +57,11 @@ export function ChaseList({ set, band, party, item, money = true, openFirst = fa
         <span className="calls-count">{rows.length} {party.toLowerCase()}{rows.length === 1 ? "" : "s"}</span>
       </div>
       <div className="vt-head">
-        <span>{party}</span><span className="r">{item}s</span><span className="r">Pieces</span><span className="r">Amount</span><span className="r">Oldest</span><span />
+        <span>{party}</span><span className="r">{item}s</span><span className="r">Pieces</span><span className="r">Amount</span><span className="r">{sort === "new" ? "Latest" : "Oldest"}</span><span />
       </div>
       {rows.length === 0 && <p className="vchip-note">Nothing open here.</p>}
-      {rows.map(({ g, its, amount, pcs, oldest }) => {
+      {rows.map(({ g, its, amount, pcs, oldest: oldestDays, newest }) => {
+        const oldest = sort === "new" ? newest : oldestDays;
         const isOpen = shown === g.name;
         return (
           <div key={g.name} className={`vt-row${isOpen ? " open" : ""}`}>
