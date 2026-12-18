@@ -584,3 +584,31 @@ def test_stuck_stock_catches_small_lots_that_sell_under_30_percent():
     s = pd.DataFrame({"code": ["small", "big_idle", "new", "one_left", "selling", "forty_idle"], "left": [2, 40, 3, 1, 5, 4],
                       "idle": [10, 90, 5, 10, 10, 90], "age": [45, 200, 20, 45, 45, 120], "sold_pct": [29.9, 50.0, 0.0, 10.0, 80.0, 40.0]})
     assert list(stuck_now(s)["code"]) == ["small", "big_idle", "forty_idle"]   # 2 of 3 unsold, and the big one that stopped; not new, 1 piece, or selling
+
+
+def test_a_design_list_downloads_as_excel_with_photos():
+    import io
+    import zipfile
+
+    import pandas as pd
+    from PIL import Image
+
+    from app.dashboards import inventory as inv, inventory_xlsx as x
+
+    n = 4
+    s = pd.DataFrame({"id": range(1, n + 1), "code": [f"D{i}" for i in range(1, n + 1)], "desc": "", "colour": "Red", "family": "D", "vendor": "V",
+                      "outfit": "Suit", "fabric": "Cotton", "dept_name": "R", "rate": 100.0, "left": [60, 50, 40, 1], "value": [6000.0, 5000, 4000, 100],
+                      "bought": 100, "kept": 100, "sold": 10, "sold_pct": [20.0, 90.0, 0.0, 10.0], "s30": 0, "s60": 0, "s90": 0, "speed": 1.0, "shops": 1,
+                      "idle": 100, "age": 200, "back_pct": 0.0, "sr": 0, "pr": 0, "first_in": pd.NaT, "last_in": pd.NaT, "lsl": pd.NaT})
+
+    def photo(i):
+        if i == 2:
+            return None                                   # a design with no photo still gets its row
+        b = io.BytesIO()
+        Image.new("RGB", (400, 500), (20 * i, 60, 90)).save(b, "PNG")
+        return b.getvalue()
+
+    out = x.build_xlsx(s, "stuck", "sold", "Test vendor", photo)
+    names = zipfile.ZipFile(io.BytesIO(out)).namelist()
+    assert len([m for m in names if "media/" in m]) == 2   # D1 and D3 (D2 has none, D4 has one piece left so is not stuck)
+    assert x.photo_ids(s, "stuck", "sold") == [3, 1, 2]    # least sold first
