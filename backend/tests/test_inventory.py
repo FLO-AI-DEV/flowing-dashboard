@@ -522,3 +522,18 @@ def test_a_copy_kept_from_before_the_60_day_figure_still_parses():
     d = inv.parse_snapshot(old, today=TODAY)["designs"]
     assert len(d) == len(inv.parse_snapshot(snap, today=TODAY)["designs"]) > 0 and d["s60"].isna().all()
     assert inv.parse_snapshot(snap, today=TODAY)["designs"]["s60"].notna().all()
+
+
+def test_design_list_has_the_designs_without_a_photo_card(data):
+    from app.dashboards import inventory as inv
+
+    d = data["designs"]
+    stock = int((d["left"] > 0).sum())
+    old = int(((d["left"] > 0) & (d["age"] > 90)).sum())
+    stuck = int(((d["left"] > 0) & (d["left"] / d["kept"].clip(lower=1) * 100 > 30)).sum())
+    for kind, n, top in (("biggest", stock, min(12, stuck)), ("old", old, inv.old_photo_count(old))):
+        rows = inv.design_list(d, kind)
+        assert len(rows) == max(n - top, 0)
+        assert all({"id", "code", "vno", "stock", "value", "sold_pct", "age", "rate"} <= set(r) for r in rows)
+    assert inv.old_photo_count(0) == 1 and inv.old_photo_count(2) == 1 and inv.old_photo_count(20) == 6 and inv.old_photo_count(1989) == 10
+    assert inv._short_vno("70452,70446,70437", "FW01- 1-RED") == "FW01- 1-RED" and inv._short_vno("74269++", "C") == "C" and inv._short_vno("74546", "C") == "74546"

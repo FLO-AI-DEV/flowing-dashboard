@@ -642,7 +642,7 @@ export interface InvPerDesign {
   show_pieces: boolean;
   stuck_min?: number | null;
   top: InvCard[];
-  rest: { id: number; code: string; vno: string; colour: string; stock: number; value: number; sold_pct: number }[];
+  rest: { id: number; code: string; vno: string; colour: string; stock: number; value: number; sold_pct: number; age: number }[];
   rest_more: number;
 }
 
@@ -705,6 +705,11 @@ export interface InvMonth {
   by_vendor: TableData;
   by_outfit: TableData;
   empty: boolean;
+}
+
+export interface InvDesignRows extends Envelope {
+  kind: "biggest" | "old";
+  rows: { id: number; code: string; vno: string; colour: string; rate: number; stock: number; value: number; sold_pct: number; age: number; last_in: string | null }[];
 }
 
 export interface InvShopsData extends Envelope {
