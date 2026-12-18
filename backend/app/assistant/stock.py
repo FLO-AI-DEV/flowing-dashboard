@@ -169,12 +169,12 @@ def answer(message: str, fetch: Callable[[dict, int | None], dict]) -> dict | No
     val = (k.get("value") or {}).get("value") or 0
     s30 = (k.get("s30") or {}).get("value") or 0
     cover = (k.get("cover") or {}).get("value")
-    old = (k.get("old") or {}).get("value") or 0
+    stuck = (k.get("stuck") or {}).get("value") or 0
     lead = (f"**{inr_short(val)}** of stock{scope}, **{_pcs(pcs)}**" if VALUE.search(message)
             else f"**{_pcs(pcs)}** in stock{scope}, worth **{inr_short(val)}** at purchase rate")
     text = (f"{lead} ({(k.get('pcs') or {}).get('hint', '')}). Sold {_pcs(s30)} in the last 30 days"
             + (f", so about **{fmt_int(cover)} days** of cover" if cover else "")
-            + f"; {fmt_int(old)} design{'s are' if old != 1 else ' is'} older than 90 days.")
+            + f"; {_pcs(stuck)} stuck ({(k.get('stuck') or {}).get('hint', '')}): no sale for 60+ days or under 30% sold.")
     return _reply(text, f, idle, "stock", body.get("meta"))
 
 

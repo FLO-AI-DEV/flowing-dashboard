@@ -275,6 +275,11 @@ def parse_snapshot(snap: dict, fabrics: dict | None = None, today=None) -> dict:
     # a piece can come back from shops more than once (sold, returned, sold again), so "back" is capped at 100%
     d["back_pct"] = np.where(d["bought"] > 0, ((d["pr"] + d["sr"]) / d["bought"].where(d["bought"] > 0) * 100).clip(upper=100), 0.0).round(1)
     d["left"] = d["stock"].clip(lower=0)
+    # Easy Trade also moves stock in without a purchase (production / job-work receipts, transfers): a design can then show more
+    # sold plus left than "bought". What we had to sell is never less than what was sold plus what is still here, so a design
+    # with pieces in stock is never "100% sold".
+    d["kept"] = np.maximum(d["kept"], d["sold"] + d["left"])
+    d["sold_pct"] = np.where(d["kept"] > 0, (d["sold"] / d["kept"].where(d["kept"] > 0) * 100).clip(upper=100), 0.0).round(1)
     d["value"] = (d["left"] * d["rate"]).round(0)
     d["band"] = d["rate"].map(_band)
     d["age_bucket"] = d["age"].map(_bucket)
@@ -431,9 +436,11 @@ def _short_vno(desc, code) -> str:
     return d if d and d != code and len(d) <= 14 and not re.search(r"[,+]", d) else code
 
 
-def _photo_split(s: pd.DataFrame, top: int, stuck_min: float | None):
-    """The stock designs, most pieces first, split into those that get a photo and the rest."""
-    s = s[s["left"] > 0].sort_values(["left", "value"], ascending=False)
+def _photo_split(s: pd.DataFrame, top: int, stuck_min: float | None, stuck_first: bool = False):
+    """The stock designs split into those that get a photo and the rest. Most pieces first; with `stuck_first`, the least sold
+    first (0% sold at the top), then the most money in stock."""
+    s = s[s["left"] > 0]
+    s = s.sort_values(["sold_pct", "value"], ascending=[True, False]) if stuck_first else s.sort_values(["left", "value"], ascending=False)
     if stuck_min is None:
         return s, s.head(top), s.iloc[top:]
     shown = s[s["left"] / s["kept"].clip(lower=1) * 100 > stuck_min].head(top)
@@ -441,31 +448,77 @@ def _photo_split(s: pd.DataFrame, top: int, stuck_min: float | None):
 
 
 def old_photo_count(n: int) -> int:
-    """Older than 90 days: photos for the top 30% of the designs, at most 10 (at least 1)."""
+    """Stuck stock: photos for the top 30% of the designs, at most 10 (at least 1)."""
     return max(1, min(10, -(-n * 30 // 100)))
 
 
-def design_list(d: pd.DataFrame, kind: str) -> list[dict]:
-    """Every design of a list that has no photo card, as plain rows (loaded when the list is opened).
-    kind "biggest": the biggest-stock list; kind "old": designs whose last lot came in more than 90 days ago."""
+NEW_DAYS = 30        # a design whose last lot came in within this many days is new: too early to call it stuck
+IDLE_DAYS = 60       # no sale for this long = not moving
+LOW_SOLD_PCT = 30    # a lot older than NEW_DAYS with less than this % sold is not selling
+LOW_MIN_LEFT = 2     # ... and has at least this many pieces left
+PILING_MONTHS = 3    # stock worth more than this many months of the design's own sales = piling up
+
+
+def stuck_now(s: pd.DataFrame) -> pd.DataFrame:
+    """Stuck stock: not a new arrival (last lot came in more than 30 days ago) and either
+    (a) no sale for 60+ days (never sold = since it came in), or
+    (b) less than 30% of the lot sold,
+    with at least 2 pieces left (one odd piece is not worth chasing)."""
+    mine = (s["age"] > NEW_DAYS) & (s["left"] >= LOW_MIN_LEFT)
+    return s[mine & ((s["idle"] >= IDLE_DAYS) | (s["sold_pct"] < LOW_SOLD_PCT))]
+
+
+def design_tags(r) -> list[str]:
+    """How one design is doing, in words the team uses. A design that just came in is only "new": too early to judge.
+    zero = nothing sold; stuck60 = no sale for 60+ days; piling = more pieces than 3 months of its own sales need;
+    good = at least 20 sold, 70%+ of what we had, and still selling."""
+    if r["age"] <= NEW_DAYS:
+        return ["new"]
+    tags = []
+    if r["sold"] == 0:
+        tags.append("zero")
+    if r["idle"] >= IDLE_DAYS:
+        tags.append("stuck60")
+    if r["sold"] > 0 and r["sold_pct"] < LOW_SOLD_PCT and r["left"] >= LOW_MIN_LEFT:
+        tags.append("low")
+    if r["left"] >= 20 and (r["speed"] <= 0 or r["left"] / r["speed"] > PILING_MONTHS):
+        tags.append("piling")
+    if r["sold"] >= REPEAT_MIN_SOLD and r["sold_pct"] >= 70 and r["idle"] < IDLE_DAYS:
+        tags.append("good")
+    return tags
+
+
+def design_list(d: pd.DataFrame, kind: str, rank: str = "pieces", photo=None, rows: bool = True) -> dict:
+    """A list of designs, loaded when it is opened: every design as a row (movement figures and how it is doing), and for "stuck" the
+    photo cards too. kind "biggest": designs holding the most pieces that came in more than 30 days ago (new arrivals are in Just in);
+    kind "stuck": stuck stock (see stuck_now). rank "sold": the least sold first (0% sold at the top);
+    "pieces": the most pieces first. It decides who gets a photo card. Under 300 rows each row also carries a tiny photo."""
     s = d[d["left"] > 0]
-    if kind == "old":
-        s = s[s["age"] > 90]
-        _, _, rest = _photo_split(s, old_photo_count(len(s)), None)
+    total = float(s["left"].sum()) or 1.0   # every piece in stock for the filters picked: a design's share is out of this
+    top_cards: list[dict] = []
+    if kind == "stuck":
+        s = stuck_now(s)
+        s, shown, _ = _photo_split(s, old_photo_count(len(s)), None, stuck_first=(rank == "sold"))
+        top_cards = [design_card(r, photo or (lambda _i: None)) for _, r in shown.iterrows()]
     else:
-        _, _, rest = _photo_split(s, 12, BIGGEST_STUCK_MIN)
-    return [{"id": int(r["id"]), "code": r["code"], "vno": _short_vno(r["desc"], r["code"]), "colour": r["colour"], "rate": float(r["rate"]),
-             "stock": int(r["left"]), "value": float(r["value"]), "sold_pct": float(r["sold_pct"]), "age": int(r["age"]),
-             "last_in": _day(r["last_in"])} for _, r in rest.iterrows()]
+        s = s[s["age"] > NEW_DAYS]
+        s, _, _ = _photo_split(s, 12, BIGGEST_STUCK_MIN)
+    tiny = photo is not None and len(s) <= 300
+    out = [{"id": int(r["id"]), "code": r["code"], "vno": _short_vno(r["desc"], r["code"]), "colour": r["colour"], "rate": float(r["rate"]),
+            "stock": int(r["left"]), "value": float(r["value"]), "kept": int(r["kept"]), "sold": int(r["sold"]), "sold_pct": float(r["sold_pct"]),
+            "s30": int(r["s30"]), "s60": None if pd.isna(r["s60"]) else int(r["s60"]), "idle": int(r["idle"]), "age": int(r["age"]),
+            "last_in": _day(r["last_in"]), "share": round(float(r["left"]) / total * 100, 1), "tags": design_tags(r), "photo": photo(int(r["id"])) if tiny else None}
+           for _, r in s.iterrows()] if rows else []
+    return {"designs": int(len(s)), "pieces": int(s["left"].sum()), "value": float(s["value"].sum()), "top": top_cards, "rows": out}
 
 
 def pieces_per_design(s: pd.DataFrame, photo, top: int = PHOTO_TOP, rest_cap: int = 300, pieces: bool = True,
-                      stuck_min: float | None = None) -> dict:
+                      stuck_min: float | None = None, stuck_first: bool = False) -> dict:
     """Pieces in stock per design, most first. The first `top` designs come with their photo; with `top` or fewer, all of them do.
     The rest are only design numbers with their pieces (capped, with how many more there are).
     With `stuck_min` (a percent), only designs with more than that share of what was kept still unsold get a photo
     (the first `top` of them); every other design is a design number with its figures."""
-    s, shown, rest = _photo_split(s, top, stuck_min)
+    s, shown, rest = _photo_split(s, top, stuck_min, stuck_first)
     return {"designs": int(len(s)), "pieces": int(s["left"].sum()), "value": float(s["value"].sum()), "show_pieces": pieces,
             "stuck_min": stuck_min,
             "top": [design_card(r, photo) for _, r in shown.iterrows()],
@@ -564,6 +617,7 @@ def month_report(m: pd.DataFrame, f: dict) -> dict | None:
 # ------------------------------------------------------------------------------------------------ operations
 def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo) -> dict:
     s = d[d["left"] > 0]
+    stuck = stuck_now(s)
     pcs, value = float(s["left"].sum()), float(s["value"].sum())
     s30 = float(d["s30"].sum())
     cover = pcs / s30 * 30 if s30 else None
@@ -576,8 +630,8 @@ def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo)
             hint="stock / last 30 days' sales" if cover is not None else "nothing sold in 30 days", id="cover",
             tone="alert" if cover and cover > 180 else None),
         kpi("Came in last 30 days", new30, hint=f"{int((d['p30'] > 0).sum()):,} designs bought", id="new"),
-        kpi("Older than 90 days", int((s["age"] > 90).sum()), unit="designs",
-            hint=f"{_lakh(float(s.loc[s['age'] > 90, 'value'].sum()))} since the last arrival", id="old"),
+        kpi("Stuck stock", int(stuck["left"].sum()),
+            hint=f"{len(stuck):,} designs, {_lakh(float(stuck['value'].sum()))}", id="stuck", tone="alert" if value and stuck["value"].sum() / value > 0.3 else None),
     ]
     hl = []
     if pcs:
@@ -589,9 +643,9 @@ def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo)
         if cover is not None:
             hl.append({"text": f"At the last 30 days' pace the stock lasts about {cover:,.0f} days.",
                        "tone": "alert" if cover > 180 else None})
-        old = float(s.loc[s["age"] > 90, "value"].sum())
+        old = float(stuck["value"].sum())
         if old:
-            hl.append({"text": f"{_lakh(old)} of stock has had no new arrival for over 90 days.",
+            hl.append({"text": f"{_lakh(old)} of stock ({len(stuck):,} designs) is stuck: no sale for {IDLE_DAYS}+ days, or under {LOW_SOLD_PCT}% sold.",
                        "tone": "alert" if old / value > 0.3 else None})
 
     ages = s.groupby("age_bucket")[["left", "value"]].sum()
@@ -613,8 +667,6 @@ def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo)
         gd[name] = gd.get(name, 0.0) + q
     godown = [{"label": k, "value": v} for k, v in sorted(gd.items(), key=lambda x: -x[1]) if v > 0]
 
-    old = s[(s["left"] > 0) & (s["age"] > 90)]
-    old_photos = old_photo_count(len(old))
     rest_cap = 0  # the other designs are fetched when the list is opened (design_list)
     big = s.sort_values(["left", "value"], ascending=False).head(24)
     new = d[d["p30"] > 0].sort_values(["p30", "s30"], ascending=False).head(12)
@@ -630,8 +682,8 @@ def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo)
         "ageing": ageing, "ageing_value": ageing_value,
         "flow": pcs_chart, "flow_value": val_chart, "flow_partial": partial,
         "godown": godown, "godown_note": "Easy Trade keeps godown stock by product only, so only the outfit filter applies here.",
-        "biggest_stock": pieces_per_design(s, photo, top=12, rest_cap=rest_cap, stuck_min=BIGGEST_STUCK_MIN),
-        "old_designs": pieces_per_design(old, photo, top=old_photos, rest_cap=rest_cap, pieces=False),
+        "biggest_stock": pieces_per_design(s[s["age"] > NEW_DAYS], photo, top=12, rest_cap=rest_cap, stuck_min=BIGGEST_STUCK_MIN) | {"new_excluded": int((s["age"] <= NEW_DAYS).sum())},
+        "stuck_designs": pieces_per_design(stuck, photo, top=0, rest_cap=0, pieces=False),
         "trending": [design_card(r, photo) for _, r in d[d["s30"] > 0].sort_values(["s30", "sold_pct"], ascending=False).head(12).iterrows()],
         "biggest": [design_card(r, photo) for _, r in big.iterrows()],
         "arrivals": [design_card(r, photo) for _, r in new.iterrows()],

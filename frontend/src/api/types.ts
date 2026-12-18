@@ -641,6 +641,7 @@ export interface InvPerDesign {
   value: number;
   show_pieces: boolean;
   stuck_min?: number | null;
+  new_excluded?: number;
   top: InvCard[];
   rest: { id: number; code: string; vno: string; colour: string; stock: number; value: number; sold_pct: number; age: number }[];
   rest_more: number;
@@ -648,7 +649,7 @@ export interface InvPerDesign {
 
 export interface InvOps {
   biggest_stock: InvPerDesign;
-  old_designs: InvPerDesign;
+  stuck_designs: InvPerDesign;
   trending: InvCard[];
   kpis: Kpi[];
   highlights: Highlight[];
@@ -708,8 +709,13 @@ export interface InvMonth {
 }
 
 export interface InvDesignRows extends Envelope {
-  kind: "biggest" | "old";
-  rows: { id: number; code: string; vno: string; colour: string; rate: number; stock: number; value: number; sold_pct: number; age: number; last_in: string | null }[];
+  kind: "biggest" | "stuck";
+  rank: "pieces" | "sold";
+  designs: number;
+  pieces: number;
+  value: number;
+  top: InvCard[];
+  rows: { id: number; code: string; vno: string; colour: string; rate: number; stock: number; value: number; kept: number; sold: number; sold_pct: number; s30: number; s60: number | null; idle: number; age: number; last_in: string | null; share: number; tags: string[]; photo: string | null }[];
 }
 
 export interface InvShopsData extends Envelope {

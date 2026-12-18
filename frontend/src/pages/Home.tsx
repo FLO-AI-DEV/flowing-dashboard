@@ -274,7 +274,7 @@ export default function Home() {
                 })()}
                 {inv.data && inv.data.loaded && (() => {
                   const k = (id: string) => inv.data!.ops.kpis.find((x) => x.id === id);
-                  const old = Number(k("old")?.value ?? 0);
+                  const stuck = Number(k("stuck")?.value ?? 0);
                   return (
                     <SheetCard
                       dept="Merchandise"
@@ -285,7 +285,7 @@ export default function Home() {
                       stats={[
                         { label: "Pieces in stock", value: kv(k("pcs") as never), hint: k("pcs")?.hint },
                         { label: "Stock value", value: kv(k("value") as never), hint: k("value")?.hint },
-                        { label: "Older than 90 days", value: old ? num(old) : "—", hint: k("old")?.hint },
+                        { label: "Stuck stock", value: stuck ? num(stuck) : "—", hint: k("stuck")?.hint },
                       ]}
                     />
                   );
