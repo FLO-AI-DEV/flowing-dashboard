@@ -122,8 +122,9 @@ function Cards({ cards, line, onOpen, max = 24 }: { cards: InvCard[]; line: (c: 
 }
 
 /** Pieces per design: the first few designs with their photo, the rest as design numbers with their pieces. */
-function PerDesign({ d, onOpen, none }: { d: InvPerDesign; onOpen: (c: InvCard) => void; none: string }) {
+function PerDesign({ d, onOpen, none, single }: { d: InvPerDesign; onOpen: (c: InvCard) => void; none: string; single: boolean }) {
   const pcs = d.show_pieces !== false;
+  const [listOpen, setListOpen] = useState(false);
   if (!d.designs) return <Empty>{none}</Empty>;
   return (
     <>
@@ -132,13 +133,16 @@ function PerDesign({ d, onOpen, none }: { d: InvPerDesign; onOpen: (c: InvCard) 
       </p>
       <Cards cards={d.top} max={d.top.length} onOpen={onOpen}
         line={(c) => pcs ? <><b>{fmtInt(c.stock)} pcs</b> · {inr(c.value)}{d.stuck_min != null && <> · {c.sold_pct.toFixed(0)}% sold</>}</> : <><b>{c.age} days</b> since last lot · {c.sold_pct.toFixed(0)}% sold</>} />
-      {d.rest.length > 0 && (
+      {!single && d.designs > d.top.length && <p className="inv-rest-note">{fmtInt(d.designs - d.top.length)} more designs. Pick one vendor above to list every one of them.</p>}
+      {single && d.rest.length > 0 && (
         <>
-          <p className="inv-rest-note">The other {fmtInt(d.designs - d.top.length)} designs{pcs ? " (pieces in stock)" : ""}:</p>
-          <div className="inv-rest">
+          <button type="button" className="sl-more-btn" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>
+            {listOpen ? "Hide" : "Show"} the other {fmtInt(d.designs - d.top.length)} designs{pcs ? " (pieces in stock)" : ""}
+          </button>
+          {listOpen && <div className="inv-rest">
             {d.rest.map((r) => <span key={r.id} title={`${r.code}${r.colour ? ` · ${r.colour}` : ""}`}><b>{r.vno}</b>{pcs ? ` ${fmtInt(r.stock)} pcs${d.stuck_min != null ? ` · ${inr(r.value)} · ${r.sold_pct.toFixed(0)}% sold` : ""}` : ""}</span>)}
             {d.rest_more > 0 && <span>+ {fmtInt(d.rest_more)} more</span>}
-          </div>
+          </div>}
         </>
       )}
     </>
@@ -241,7 +245,7 @@ function Operations({ d, notices, toggle, values, fabricKnown }: { d: InvOps; no
       <Briefing items={d.highlights} />
       {d.biggest_stock && (
         <Panel title="Biggest stock now" sub="Designs holding the most pieces. Photos for the ones with more than 30% of their lot still unsold; every other design follows as design number with its figures. Click a photo to see it large.">
-          <PerDesign d={d.biggest_stock} onOpen={setOpen} none="No stock." />
+          <PerDesign d={d.biggest_stock} onOpen={setOpen} none="No stock." single={values.vendor?.length === 1} />
         </Panel>
       )}
       <Panel title="Trending (last 30 days)" sub="The designs that sold the most in the last 30 days.">
@@ -263,7 +267,7 @@ function Operations({ d, notices, toggle, values, fabricKnown }: { d: InvOps; no
         <Panel title="Older than 90 days" sub="Designs whose last lot came in more than 90 days ago." right={
           d.old_designs.designs ? <button type="button" className="sl-more-btn" onClick={() => setShowOld(!showOld)}>{showOld ? "Hide" : `Show ${fmtInt(d.old_designs.designs)} ${d.old_designs.designs === 1 ? "design" : "designs"}`}</button> : undefined
         }>
-          {!d.old_designs.designs ? <Empty>No design is older than 90 days.</Empty> : showOld ? <PerDesign d={d.old_designs} onOpen={setOpen} none="No design is older than 90 days." /> : <p className="inv-rest-note">Tap Show to see them: photos for the top 30% (at most 10), every other design by number.</p>}
+          {!d.old_designs.designs ? <Empty>No design is older than 90 days.</Empty> : showOld ? <PerDesign d={d.old_designs} onOpen={setOpen} none="No design is older than 90 days." single={values.vendor?.length === 1} /> : <p className="inv-rest-note">Tap Show to see them: photos for the top 30% (at most 10), every other design by number.</p>}
         </Panel>
         </div>
       )}
