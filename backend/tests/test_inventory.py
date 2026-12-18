@@ -17,10 +17,10 @@ from app.sources.easytrade import EasyTradeError, EasyTradeMCP
 TODAY = pd.Timestamp("2026-12-05")
 
 
-def design(id, stock, op=0, pu=0, pr=0, sl=0, sr=0, s30=0, s90=0, p30=0, fpu="", lpu="", lsl="", opin="", shops=0,
+def design(id, stock, op=0, pu=0, pr=0, sl=0, sr=0, s30=0, s60=0, s90=0, p30=0, fpu="", lpu="", lsl="", opin="", shops=0,
            rate=1000, prod=51, sup=6701, dept=4, code="", desc="", puv=None, slv=None):
     vals = {"id": id, "stock": stock, "op": op, "pu": pu, "puv": puv if puv is not None else pu * rate, "pr": pr, "sl": sl,
-            "slv": slv if slv is not None else sl * rate * 1.3, "sr": sr, "s30": s30, "s90": s90, "p30": p30, "fpu": fpu,
+            "slv": slv if slv is not None else sl * rate * 1.3, "sr": sr, "s30": s30, "s60": s60, "s90": s90, "p30": p30, "fpu": fpu,
             "lpu": lpu, "lsl": lsl, "opin": opin, "shops": shops, "rate": rate, "prod": prod, "sup": sup, "dept": dept,
             "pattern": 0, "code": code or f"FW371- 3710{id:02d}-BEIGE", "desc": desc or f"AD-{id}", "img": f"{id}.Png"}
     return "~".join(str(vals[f]) for f in isql.DESIGN_FIELDS)
@@ -479,3 +479,46 @@ def test_month_narrows_the_flow_chart_and_dashboard(data):
     assert page["month"]["label"] == "Nov 2026" and "Nov 2026" in page["options"]["month"]
     assert any("Month picked" in n["text"] for n in page["notices"])
     assert inv.inventory_dashboard(data, {}, inv.stuck_options(None, None, None), photo)["month"] is None
+
+
+def test_pieces_per_design_shows_photos_for_the_top_five_and_numbers_for_the_rest():
+    import pandas as pd
+    from app.dashboards import inventory as inv
+
+    def stock(n):
+        return pd.DataFrame({"id": range(1, n + 1), "code": [f"D{i}" for i in range(1, n + 1)], "desc": "", "colour": "Red", "family": "D",
+                             "vendor": "V", "outfit": "Suit", "fabric": "Cotton", "dept_name": "R", "rate": 100.0,
+                             "left": [n - i + 1 for i in range(1, n + 1)], "value": [(n - i + 1) * 100.0 for i in range(1, n + 1)],
+                             "bought": 10, "kept": 10, "sold": 1, "sold_pct": 10.0, "s30": 0, "s60": 0, "s90": 0, "speed": 1.0, "shops": 1,
+                             "idle": 5, "age": 120, "back_pct": 0.0, "sr": 0, "pr": 0, "first_in": pd.NaT, "last_in": pd.NaT, "lsl": pd.NaT})
+
+    few = inv.pieces_per_design(stock(4), lambda i: f"/p/{i}")
+    assert [c["code"] for c in few["top"]] == ["D1", "D2", "D3", "D4"] and few["rest"] == [] and few["pieces"] == 10
+    many = inv.pieces_per_design(stock(8), lambda i: f"/p/{i}")
+    assert [c["code"] for c in many["top"]] == ["D1", "D2", "D3", "D4", "D5"]
+    assert [(r["code"], r["stock"]) for r in many["rest"]] == [("D6", 3), ("D7", 2), ("D8", 1)] and many["designs"] == 8
+    assert inv.pieces_per_design(stock(0), lambda i: None)["designs"] == 0
+    # biggest stock: kept 10, so only designs with more than 3 pieces left (over 30% unsold) get a photo
+    big = inv.pieces_per_design(stock(8), lambda i: f"/p/{i}", stuck_min=30)
+    assert [c["code"] for c in big["top"]] == ["D1", "D2", "D3", "D4", "D5"][:5] and all(c["stock"] > 3 for c in big["top"])
+    assert [r["code"] for r in big["rest"]] == ["D6", "D7", "D8"] and big["rest"][0]["value"] == 300.0 and "sold_pct" in big["rest"][0]
+    capped = inv.pieces_per_design(stock(8), lambda i: None, top=2, stuck_min=30)
+    assert [c["code"] for c in capped["top"]] == ["D1", "D2"] and [r["code"] for r in capped["rest"]][0] == "D3"
+
+
+def test_management_has_slow_band_rules_and_shops_table(data):
+    out = inv.inventory_dashboard(data, {}, inv.stuck_options(None, None, None), lambda i: f"/p/{i}")
+    m = out["mgmt"]
+    assert [r["title"] for r in m["rules"]][:2] == ["Sold %", "Speed"] and len(m["rules"]) == 6
+    assert m["slow_band"] is None or (m["slow_band"]["band"] and isinstance(m["slow_band"]["cards"], list))
+    rows = inv.shops_table([{"shop": "ABC (JAIPUR) MSME-002", "pcs": "10", "value": "1000", "designs": "2", "last_bought": "20261201", "returned": "0"}])
+    assert rows == [{"shop": "Abc (Jaipur)", "pcs": 10, "value": 1000.0, "designs": 2, "last_bought": "01 Dec 2026", "returned": 0}]
+    assert inv.shops_table(None) is None
+
+
+def test_a_copy_kept_from_before_the_60_day_figure_still_parses():
+    snap = snapshot()
+    old = {**snap, "designs": ["\n".join("~".join(line.split("~")[:-1]) for line in blob.split("\n") if line) + "\n" for blob in snap["designs"]]}
+    d = inv.parse_snapshot(old, today=TODAY)["designs"]
+    assert len(d) == len(inv.parse_snapshot(snap, today=TODAY)["designs"]) > 0 and d["s60"].isna().all()
+    assert inv.parse_snapshot(snap, today=TODAY)["designs"]["s60"].notna().all()

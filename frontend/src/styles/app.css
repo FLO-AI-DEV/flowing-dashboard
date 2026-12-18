@@ -2138,6 +2138,15 @@ button.po-stat.link[aria-pressed="true"] { text-decoration: underline; color: va
 .inv-tone.warn { color: var(--warn); }
 .inv-tone { font-weight: 600; }
 .inv-more { margin-top: 10px; }
+.inv-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.inv-rules > div { background: var(--well); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; }
+.inv-rules b { color: var(--ink); font-size: var(--t-sm); }
+.inv-rules p { margin: 4px 0 0; font-size: var(--t-xs); color: var(--muted); line-height: 1.45; }
+.inv-rest-note { margin: 12px 0 6px; font-size: var(--t-sm); color: var(--muted); }
+.inv-rest-note b { color: var(--ink); }
+.inv-rest { display: flex; flex-wrap: wrap; gap: 6px; }
+.inv-rest span { border: 1px solid var(--rule); border-radius: 6px; padding: 3px 8px; font-size: var(--t-xs); color: var(--muted); }
+.inv-rest span b { color: var(--ink); font-weight: 600; margin-right: 4px; }
 
 .inv-ph { display: block; width: 100%; aspect-ratio: 4 / 5; border-radius: 8px; overflow: hidden; background: var(--well);
   border: 1px solid var(--rule); padding: 0; cursor: zoom-in; }

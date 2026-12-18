@@ -634,7 +634,22 @@ export interface InvFamily {
   members: { code: string; colour: string; sold: number; kept: number; left: number; rate: number }[];
 }
 
+/** Pieces in stock per design: the first few with photos, the rest as design numbers (see backend pieces_per_design). */
+export interface InvPerDesign {
+  designs: number;
+  pieces: number;
+  value: number;
+  show_pieces: boolean;
+  stuck_min?: number | null;
+  top: InvCard[];
+  rest: { id: number; code: string; vno: string; colour: string; stock: number; value: number; sold_pct: number }[];
+  rest_more: number;
+}
+
 export interface InvOps {
+  biggest_stock: InvPerDesign;
+  old_designs: InvPerDesign;
+  trending: InvCard[];
   kpis: Kpi[];
   highlights: Highlight[];
   by_outfit: SeriesChart;
@@ -674,6 +689,8 @@ export interface InvMgmt {
   stuck_options: { idle: number; choices: number[]; from: string | null; to: string | null; min_left: number };
   returns: InvCard[];
   returns_count: number;
+  slow_band: { band: string; sold_pct: number; best_band: string; best_pct: number; value: number; cards: InvCard[] } | null;
+  rules: { title: string; text: string }[];
   mix: Record<"outfit" | "fabric" | "band" | "colour" | "dept", TableData>;
   sold_pct_by_outfit: SeriesChart;
   sold_pct_by_fabric: SeriesChart;
@@ -688,6 +705,10 @@ export interface InvMonth {
   by_vendor: TableData;
   by_outfit: TableData;
   empty: boolean;
+}
+
+export interface InvShopsData extends Envelope {
+  shops: { shop: string; pcs: number; value: number; designs: number; last_bought: string; returned: number }[] | null;
 }
 
 export interface InventoryData extends Envelope {
