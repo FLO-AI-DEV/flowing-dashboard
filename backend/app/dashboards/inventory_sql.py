@@ -29,7 +29,7 @@ def _day(col: str) -> str:
 
 # fields of one design row, in order (see parse_designs)
 DESIGN_FIELDS = ["id", "stock", "op", "pu", "puv", "pr", "sl", "slv", "sr", "s30", "s90", "p30", "fpu", "lpu", "lsl",
-                 "opin", "shops", "rate", "prod", "sup", "dept", "pattern", "code", "desc", "img"]
+                 "opin", "shops", "rate", "prod", "sup", "dept", "pattern", "code", "desc", "img", "s60"]   # s60 last: older cached copies lack it
 
 
 def designs_sql(part: int, parts: int = DESIGN_PARTS) -> str:
@@ -44,6 +44,7 @@ def designs_sql(part: int, parts: int = DESIGN_PARTS) -> str:
  SUM(CASE WHEN {sl} THEN s.sd_Amount ELSE 0 END) slv,
  SUM(CASE WHEN s.sd_VType='SR' THEN s.sd_Qty ELSE 0 END) sr,
  SUM(CASE WHEN {sl} AND s.sd_VDate>=DATEADD(day,-30,GETDATE()) THEN -s.sd_Qty ELSE 0 END) s30,
+ SUM(CASE WHEN {sl} AND s.sd_VDate>=DATEADD(day,-60,GETDATE()) THEN -s.sd_Qty ELSE 0 END) s60,
  SUM(CASE WHEN {sl} AND s.sd_VDate>=DATEADD(day,-90,GETDATE()) THEN -s.sd_Qty ELSE 0 END) s90,
  SUM(CASE WHEN s.sd_VType='PU' AND s.sd_VDate>=DATEADD(day,-30,GETDATE()) THEN s.sd_Qty ELSE 0 END) p30,
  MIN(CASE WHEN s.sd_VType='PU' THEN s.sd_VDate END) fpu,
@@ -57,7 +58,7 @@ def designs_sql(part: int, parts: int = DESIGN_PARTS) -> str:
 SELECT (SELECT CONCAT(a.d,'~',a.st,'~',a.op,'~',a.pu,'~',CAST(a.puv AS bigint),'~',a.pr,'~',a.sl,'~',CAST(a.slv AS bigint),'~',
  a.sr,'~',a.s30,'~',a.s90,'~',a.p30,'~',{_day('a.fpu')},'~',{_day('a.lpu')},'~',{_day('a.lsl')},'~',{_day('a.opin')},'~',
  a.shops,'~',ISNULL(a.rate,0),'~',ISNULL(a.prod,0),'~',ISNULL(m.Desg_LedgerId,0),'~',ISNULL(m.Desg_DeptId,0),'~',
- ISNULL(m.Desg_PatternId,0),'~',{_txt('m.Desg_Code')},'~',{_txt('m.Desg_Desc')},'~',{_txt('m.Desg_ImgPath')},CHAR(10))
+ ISNULL(m.Desg_PatternId,0),'~',{_txt('m.Desg_Code')},'~',{_txt('m.Desg_Desc')},'~',{_txt('m.Desg_ImgPath')},'~',a.s60,CHAR(10))
  FROM a JOIN TabDesignMast m ON m.ID=a.d WHERE a.st<>0 OR a.sl<>0 OR a.pu<>0
  FOR XML PATH(''), TYPE).value('.','nvarchar(max)') AS blob"""
 

@@ -174,7 +174,7 @@ def answer(message: str, fetch: Callable[[dict, int | None], dict]) -> dict | No
             else f"**{_pcs(pcs)}** in stock{scope}, worth **{inr_short(val)}** at purchase rate")
     text = (f"{lead} ({(k.get('pcs') or {}).get('hint', '')}). Sold {_pcs(s30)} in the last 30 days"
             + (f", so about **{fmt_int(cover)} days** of cover" if cover else "")
-            + f"; {_pcs(old)} is older than 90 days.")
+            + f"; {fmt_int(old)} design{'s are' if old != 1 else ' is'} older than 90 days.")
     return _reply(text, f, idle, "stock", body.get("meta"))
 
 

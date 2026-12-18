@@ -404,7 +404,7 @@ def inventory_report(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [],
     f = _inv_filters(vendor, outfit, fabric, dept, band, month)
     so = inv.stuck_options(idle, since, until)
     feed = get_feed()
-    feed.photos.prefetch(inv_pdf.report_photo_ids(data, f, so), limit_seconds=30)
+    feed.photos.prefetch(inv_pdf.report_photo_ids(data, f, so), limit_seconds=60)
 
     def photo(i: int):
         found, p = feed.photos.cached(i)
@@ -418,6 +418,17 @@ def inventory_report(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [],
     name = re.sub(r"[^A-Za-z0-9]+", "_", inv_pdf.scope_name(f)).strip("_")[:60] or "All_vendors"
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="Inventory_{name}_{now_ist():%d-%b-%Y}.pdf"'})
+
+
+@app.get("/api/inventory/shops", dependencies=[Depends(require_auth)])
+def inventory_shops(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [], month: Multi = []):
+    """The shops that bought the most of the filtered designs this year (read from Easy Trade on its own, so the page opens without waiting)."""
+    data, ds = _inventory_data()
+    f = _inv_filters(vendor, outfit, fabric, dept, band, month)
+    d = inv.apply_filters(data["designs"], f)
+    sups = sorted({int(x) for x in d["sup"].unique()}) if f["vendor"] else []
+    rows = get_feed().top_shops(sups) if (sups or not f["vendor"]) and len(d) else None
+    return _envelope({"shops": inv.shops_table(rows)}, ds)
 
 
 _NO_PHOTO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 150">'
@@ -455,7 +466,7 @@ def _inventory_photos_warm(limit_seconds: float = 40.0):
         so = inv.stuck_options(None, None, None)
         body = _memo("inventory", (ds,), [_inv_filters([], [], [], [], []), {k: so[k] for k in ("idle", "from", "to")}],
                      lambda: inv.inventory_dashboard(data, {}, so, _photo_url))
-        ids = [c["id"] for c in body["ops"].get("biggest", [])[:12] + body["ops"].get("arrivals", [])[:12]
+        ids = [c["id"] for c in body["ops"].get("biggest_stock", {}).get("top", [])[:12] + body["ops"].get("trending", [])[:12] + body["ops"].get("arrivals", [])[:12]
                + body["mgmt"].get("repeat", [])[:24] + body["mgmt"].get("stuck", [])[:24]]
         ids += [fam["lead"]["id"] for fam in body["mgmt"].get("families", [])]
         get_feed().photos.prefetch(ids, limit_seconds=limit_seconds)

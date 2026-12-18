@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { download, apiUrl } from "../api/client";
 import { useDashboard } from "../api/hooks";
 import { INVENTORY_KEYS, inventoryParams } from "../api/inventory";
-import type { Highlight, InvCard, InvFamily, InventoryData, InvMgmt, InvMonth, InvOps, Notice, SeriesChart } from "../api/types";
+import type { Highlight, InvCard, InvFamily, InventoryData, InvMgmt, InvMonth, InvOps, InvPerDesign, InvShopsData, Notice, SeriesChart } from "../api/types";
 import { DataNotes } from "../components/Briefing";
 import { Bars } from "../components/charts/Bars";
 import { HBars } from "../components/charts/HBars";
@@ -121,6 +121,30 @@ function Cards({ cards, line, onOpen, max = 24 }: { cards: InvCard[]; line: (c: 
   );
 }
 
+/** Pieces per design: the first few designs with their photo, the rest as design numbers with their pieces. */
+function PerDesign({ d, onOpen, none }: { d: InvPerDesign; onOpen: (c: InvCard) => void; none: string }) {
+  const pcs = d.show_pieces !== false;
+  if (!d.designs) return <Empty>{none}</Empty>;
+  return (
+    <>
+      <p className="inv-rest-note">
+        {pcs ? <><b>{fmtInt(d.pieces)} pieces</b> in {fmtInt(d.designs)} {d.designs === 1 ? "design" : "designs"}</> : <b>{fmtInt(d.designs)} {d.designs === 1 ? "design" : "designs"}</b>} · {inr(d.value)} at purchase rate
+      </p>
+      <Cards cards={d.top} max={d.top.length} onOpen={onOpen}
+        line={(c) => pcs ? <><b>{fmtInt(c.stock)} pcs</b> · {inr(c.value)}{d.stuck_min != null && <> · {c.sold_pct.toFixed(0)}% sold</>}</> : <><b>{c.age} days</b> since last lot · {c.sold_pct.toFixed(0)}% sold</>} />
+      {d.rest.length > 0 && (
+        <>
+          <p className="inv-rest-note">The other {fmtInt(d.designs - d.top.length)} designs{pcs ? " (pieces in stock)" : ""}:</p>
+          <div className="inv-rest">
+            {d.rest.map((r) => <span key={r.id} title={`${r.code}${r.colour ? ` · ${r.colour}` : ""}`}><b>{r.vno}</b>{pcs ? ` ${fmtInt(r.stock)} pcs${d.stuck_min != null ? ` · ${inr(r.value)} · ${r.sold_pct.toFixed(0)}% sold` : ""}` : ""}</span>)}
+            {d.rest_more > 0 && <span>+ {fmtInt(d.rest_more)} more</span>}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
 type Col = { label: string; cell: (c: InvCard) => ReactNode; num?: boolean };
 
 /** A list of designs with a small photo in each row. */
@@ -209,11 +233,40 @@ function Tone({ v, good, bad, low = false }: { v: number; good: number; bad: num
 function Operations({ d, notices, toggle, values, fabricKnown }: { d: InvOps; notices: Notice[]; toggle: Toggle; values: Record<string, string[]>; fabricKnown: number }) {
   const [open, setOpen] = useState<InvCard | null>(null);
   const [money, setMoney] = useState(false);
+  const [showOld, setShowOld] = useState(false);
   return (
     <>
       <DataNotes notices={notices} />
-      <KpiStrip kpis={d.kpis} />
+      <KpiStrip kpis={d.kpis} only={["old"]} onPick={() => { setShowOld(true); setTimeout(() => document.getElementById("inv-old")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }} />
       <Briefing items={d.highlights} />
+      {d.biggest_stock && (
+        <Panel title="Biggest stock now" sub="Designs holding the most pieces. Photos for the ones with more than 30% of their lot still unsold; every other design follows as design number with its figures. Click a photo to see it large.">
+          <PerDesign d={d.biggest_stock} onOpen={setOpen} none="No stock." />
+        </Panel>
+      )}
+      <Panel title="Trending (last 30 days)" sub="The designs that sold the most in the last 30 days.">
+        {d.trending?.length ? (
+          <Cards cards={d.trending} max={12} onOpen={setOpen} line={(c) => <><b>{fmtInt(c.s30)} sold</b> in 30 days · {fmtInt(c.stock)} left</>} />
+        ) : (
+          <Empty>Nothing sold in the last 30 days.</Empty>
+        )}
+      </Panel>
+      <Panel title="Just in (last 30 days)" sub="Designs bought in the last 30 days and how they have started.">
+        {d.arrivals.length ? (
+          <Cards cards={d.arrivals} max={12} onOpen={setOpen} line={(c) => <><b>{fmtInt(c.s30)} sold</b> of {fmtInt(c.kept)} · {fmtInt(c.stock)} left</>} />
+        ) : (
+          <Empty>Nothing came in during the last 30 days.</Empty>
+        )}
+      </Panel>
+      {d.old_designs && (
+        <div id="inv-old" style={{ scrollMarginTop: 80 }}>
+        <Panel title="Older than 90 days" sub="Designs whose last lot came in more than 90 days ago." right={
+          d.old_designs.designs ? <button type="button" className="sl-more-btn" onClick={() => setShowOld(!showOld)}>{showOld ? "Hide" : `Show ${fmtInt(d.old_designs.designs)} ${d.old_designs.designs === 1 ? "design" : "designs"}`}</button> : undefined
+        }>
+          {!d.old_designs.designs ? <Empty>No design is older than 90 days.</Empty> : showOld ? <PerDesign d={d.old_designs} onOpen={setOpen} none="No design is older than 90 days." /> : <p className="inv-rest-note">Tap Show to see them: photos for the top 30% (at most 10), every other design by number.</p>}
+        </Panel>
+        </div>
+      )}
       <div className="rt-grid inv-gap">
         <Panel title="What is in stock, by outfit" sub="Pieces in stock now. Click an outfit to look at it only." right={
           <div className="seg" role="group" aria-label="Show">
@@ -237,20 +290,6 @@ function Operations({ d, notices, toggle, values, fabricKnown }: { d: InvOps; no
       </div>
       <Panel title="Came in and went out, month by month" sub={`Pieces bought vs sold (net of shop returns) this year.${d.flow_partial ? " Fabric and price-band filters do not apply to this chart (Easy Trade's month totals have neither)." : ""}`}>
         {has(d.flow) ? <Bars label="Bought and sold by month" unit="pcs" height={250} data={d.flow} colors={{ Bought: "var(--series-pale)", Sold: "var(--accent)" }} /> : <Empty>No months yet.</Empty>}
-      </Panel>
-      <Panel title="Biggest stock now" sub="The designs holding the most pieces. Click a photo to see it large.">
-        {d.biggest.length ? (
-          <Cards cards={d.biggest} max={12} onOpen={setOpen} line={(c) => <><b>{fmtInt(c.stock)} pcs</b> · {inr(c.value)} · {c.sold_pct.toFixed(0)}% sold</>} />
-        ) : (
-          <Empty>No stock.</Empty>
-        )}
-      </Panel>
-      <Panel title="Just in (last 30 days)" sub="Designs bought in the last 30 days and how they have started.">
-        {d.arrivals.length ? (
-          <Cards cards={d.arrivals} max={12} onOpen={setOpen} line={(c) => <><b>{fmtInt(c.s30)} sold</b> of {fmtInt(c.kept)} · {fmtInt(c.stock)} left</>} />
-        ) : (
-          <Empty>Nothing came in during the last 30 days.</Empty>
-        )}
       </Panel>
       <div className="rt-grid inv-gap">
         <Panel title="By range" sub="Pieces in stock by range (department). Click one to look at it only.">
@@ -333,6 +372,7 @@ function Management({ d, notices, toggle, values, set }: { d: InvMgmt; notices: 
   const [mix, setMix] = useState<(typeof MIX_TABS)[number]["key"]>("outfit");
   const tab = MIX_TABS.find((t) => t.key === mix)!;
   const chart = tab.chart ? d[tab.chart] : undefined;
+  const shops = useDashboard<InvShopsData>("/inventory/shops", { vendor: values.vendor ?? [], outfit: values.outfit ?? [], fabric: values.fabric ?? [], dept: values.dept ?? [], band: values.band ?? [], month: values.month ?? [] });
   return (
     <>
       <DataNotes notices={notices} />
@@ -362,6 +402,16 @@ function Management({ d, notices, toggle, values, set }: { d: InvMgmt; notices: 
       <Panel title="Best design families" sub="One design in its colours, sold 60%+ and still moving. The photo is the best-selling colour.">
         {d.families.length ? <Families list={d.families} onOpen={setOpen} /> : <Empty>No family has sold enough yet.</Empty>}
       </Panel>
+
+      {d.slow_band && (
+        <Panel title={`The slowest price band: Rs ${d.slow_band.band}`} sub={`It sold ${d.slow_band.sold_pct.toFixed(0)}% of what we kept against ${d.slow_band.best_pct.toFixed(0)}% for Rs ${d.slow_band.best_band}, and holds ${inr(d.slow_band.value)} of our stock. The designs with the most money left in it:`}>
+          {d.slow_band.cards.length ? (
+            <Cards cards={d.slow_band.cards} max={d.slow_band.cards.length} onOpen={setOpen} line={(c) => <><b>{fmtInt(c.stock)} pcs left</b> · {c.idle} days idle · {inr(c.value)}</>} />
+          ) : (
+            <Empty>No stock in this band.</Empty>
+          )}
+        </Panel>
+      )}
 
       <Panel id="inv-stuck" title={`What is stuck (${fmtInt(d.stuck_count)} designs, ${fmtInt(d.stuck_pcs)} pcs, ${inr(d.stuck_value)})`}
         sub={`${d.stuck_options.min_left}+ pieces left and no sale for the period picked (never sold: counted from when it came in). Narrow it to lots that came in between two dates.`}>
@@ -448,6 +498,30 @@ function Management({ d, notices, toggle, values, set }: { d: InvMgmt; notices: 
       <Panel title="Vendors" sub="How each vendor's designs sell, come back and sit in stock.">
         <DataTable table={d.vendors} name="flo-wing-inventory-vendors" maxRows={15} titleCaseFirst={false} />
       </Panel>
+      <Panel title="Who buys" sub="The shops that bought the most of these designs this year.">
+        {shops.isLoading ? <Empty>Loading the shops...</Empty> : shops.data?.shops?.length ? (
+          <div className="vt">
+            <div className="vt-head" style={{ gridTemplateColumns: "minmax(0,2.4fr) repeat(5, minmax(0,1fr))" }}>
+              <span>Shop</span><span className="r">Pieces</span><span className="r">Value</span><span className="r">Designs</span><span className="r">Last bought</span><span className="r">Returned</span>
+            </div>
+            {shops.data.shops.map((s) => (
+              <div key={s.shop} className="vt-line" style={{ gridTemplateColumns: "minmax(0,2.4fr) repeat(5, minmax(0,1fr))", cursor: "default" }}>
+                <span className="vt-name"><b>{s.shop}</b></span>
+                <span className="r">{fmtInt(s.pcs)}</span><span className="r">{inr(s.value)}</span><span className="r">{fmtInt(s.designs)}</span><span className="r">{s.last_bought}</span><span className="r">{fmtInt(s.returned)}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Empty>Shop figures are not available right now.</Empty>
+        )}
+      </Panel>
+      {d.rules?.length > 0 && (
+        <Panel title="Rules to remember" sub="How the numbers on this page are worked out.">
+          <div className="inv-rules">
+            {d.rules.map((r) => <div key={r.title}><b>{r.title}</b><p>{r.text}</p></div>)}
+          </div>
+        </Panel>
+      )}
       <Lightbox card={open} onClose={() => setOpen(null)} />
     </>
   );

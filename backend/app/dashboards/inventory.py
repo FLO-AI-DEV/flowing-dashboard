@@ -16,6 +16,7 @@ since the design came in when that is shorter).
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -219,13 +220,20 @@ def _bucket(days: float) -> str:
 def parse_snapshot(snap: dict, fabrics: dict | None = None, today=None) -> dict:
     today = pd.Timestamp(today).normalize() if today is not None else today_ist().normalize()
     masters = parse_masters(snap.get("masters", ""))
-    rows = [r for blob in snap.get("designs", []) for r in _packed(blob, len(DESIGN_FIELDS))]
-    d = pd.DataFrame(rows, columns=DESIGN_FIELDS)
+    fields = DESIGN_FIELDS
+    rows = [r for blob in snap.get("designs", []) for r in _packed(blob, len(fields))]
+    if not rows:                                       # a copy kept from before the 60-day figure was added
+        fields = DESIGN_FIELDS[:-1]
+        rows = [r for blob in snap.get("designs", []) for r in _packed(blob, len(fields))]
+    d = pd.DataFrame(rows, columns=fields)
+    if "s60" not in d:
+        d["s60"] = np.nan
     if d.empty:
         return {"designs": d, "months": pd.DataFrame(columns=MONTH_FIELDS), "masters": masters, "today": today,
                 "fetched_at": snap.get("fetched_at")}
     for c in NUMERIC:
         d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0)
+    d["s60"] = pd.to_numeric(d["s60"], errors="coerce")            # stays empty when unknown
     for c in DATES:
         d[c] = pd.to_datetime(d[c].str.strip(), format="%Y%m%d", errors="coerce")
     d = d.drop_duplicates("id").reset_index(drop=True)
@@ -361,11 +369,79 @@ def design_card(r, photo) -> dict:
     return {"id": int(r["id"]), "code": r["code"], "vno": r["desc"], "colour": r["colour"], "family": r["family"], "vendor": r["vendor"],
             "outfit": r["outfit"], "fabric": r["fabric"], "range": r["dept_name"], "rate": float(r["rate"]),
             "stock": int(r["left"]), "value": float(r["value"]), "bought": int(r["bought"]), "kept": int(r["kept"]),
-            "sold": int(r["sold"]), "sold_pct": float(r["sold_pct"]), "s30": int(r["s30"]), "s90": int(r["s90"]),
+            "sold": int(r["sold"]), "sold_pct": float(r["sold_pct"]), "s30": int(r["s30"]), "s60": None if pd.isna(r["s60"]) else int(r["s60"]), "s90": int(r["s90"]),
             "speed": float(r["speed"]), "shops": int(r["shops"]), "idle": int(r["idle"]), "age": int(r["age"]),
             "back_pct": float(r["back_pct"]), "returned": int(r["sr"]), "sent_back": int(r["pr"]),
             "first_in": _day(r["first_in"]), "last_in": _day(r["last_in"]), "last_sale": _day(r["lsl"]),
             "photo": photo(int(r["id"]))}
+
+
+PHOTO_TOP = 5
+BIGGEST_STUCK_MIN = 30  # biggest stock: only designs with more than this % of their lot still unsold get a photo
+
+
+def slowest_band_designs(d: pd.DataFrame, stuck: pd.DataFrame, photo, top: int = PHOTO_TOP) -> dict | None:
+    """The price band that sells the least of what we keep, and the designs holding the most money in it (with photos)."""
+    bands = d.groupby("band").agg(kept=("kept", "sum"), sold=("sold", "sum"), value=("value", "sum"))
+    bands = bands[bands["kept"] >= 30]
+    if len(bands) < 2:
+        return None
+    pct = (bands["sold"] / bands["kept"] * 100).sort_values()
+    slow, fast = pct.index[0], pct.index[-1]
+    sb = stuck[stuck["band"] == slow].head(top)
+    if not len(sb):
+        sb = d[(d["band"] == slow) & (d["left"] > 0)].sort_values("value", ascending=False).head(top)
+    return {"band": str(slow), "sold_pct": float(pct[slow]), "best_band": str(fast), "best_pct": float(pct[fast]),
+            "value": float(bands.loc[slow, "value"]), "cards": [design_card(r, photo) for _, r in sb.iterrows()]}
+
+
+def report_rules() -> list[dict]:
+    """The rules the numbers follow (shown on the page and at the end of the PDF)."""
+    return [
+        {"title": "Sold %", "text": "Pieces sold (sales minus shop returns) out of the pieces we kept (opening stock + purchases - sent back)."},
+        {"title": "Speed", "text": "Pieces sold a month over the last 90 days, or since the design came in if that is shorter (at least a month)."},
+        {"title": "Re-order", "text": f"Sold {REPEAT_MIN_SOLD}+ pieces, {REPEAT_MIN_PCT:.0f}%+ of what we kept, {REPEAT_MIN_S30}+ in the "
+                                      "last 30 days, and short of two months' stock."},
+        {"title": "Stuck", "text": f"{STUCK_MIN_LEFT}+ pieces left and no sale for the chosen period (never sold: counted from when it came in)."},
+        {"title": "Returns", "text": f"Designs with {RETURN_PCT:.0f}%+ of the lot back from shops or sent back to the vendor need an exchange promise."},
+        {"title": "Value", "text": "Stock is valued at the purchase rate in Easy Trade, not the selling price."},
+    ]
+
+
+def shops_table(rows: list[dict] | None) -> list[dict] | None:
+    """Top shops as the page and the PDF show them (clean name, pieces, value, designs, last bought, returned)."""
+    if rows is None:
+        return None
+    out = []
+    for s in rows[:15]:
+        lb = str(s.get("last_bought") or "").strip()
+        try:
+            lb = datetime.strptime(lb, "%Y%m%d").strftime("%d %b %Y")
+        except ValueError:
+            pass
+        out.append({"shop": clean_vendor(s.get("shop", "")), "pcs": int(float(s.get("pcs") or 0)), "value": float(s.get("value") or 0),
+                    "designs": int(float(s.get("designs") or 0)), "last_bought": lb, "returned": int(float(s.get("returned") or 0))})
+    return out
+
+
+def pieces_per_design(s: pd.DataFrame, photo, top: int = PHOTO_TOP, rest_cap: int = 300, pieces: bool = True,
+                      stuck_min: float | None = None) -> dict:
+    """Pieces in stock per design, most first. The first `top` designs come with their photo; with `top` or fewer, all of them do.
+    The rest are only design numbers with their pieces (capped, with how many more there are).
+    With `stuck_min` (a percent), only designs with more than that share of what was kept still unsold get a photo
+    (the first `top` of them); every other design is a design number with its figures."""
+    s = s[s["left"] > 0].sort_values(["left", "value"], ascending=False)
+    if stuck_min is None:
+        shown, rest = s.head(top), s.iloc[top:]
+    else:
+        shown = s[s["left"] / s["kept"].clip(lower=1) * 100 > stuck_min].head(top)
+        rest = s[~s["id"].isin(shown["id"])]
+    return {"designs": int(len(s)), "pieces": int(s["left"].sum()), "value": float(s["value"].sum()), "show_pieces": pieces,
+            "stuck_min": stuck_min,
+            "top": [design_card(r, photo) for _, r in shown.iterrows()],
+            "rest": [{"id": int(r["id"]), "code": r["code"], "vno": r["desc"] if r["desc"] and r["desc"] != r["code"] else r["code"], "colour": r["colour"],
+                      "stock": int(r["left"]), "value": float(r["value"]), "sold_pct": float(r["sold_pct"])} for _, r in rest.head(rest_cap).iterrows()],
+            "rest_more": max(len(rest) - rest_cap, 0)}
 
 
 def _mix(d: pd.DataFrame, col: str, label: str, order=None, top=None) -> dict:
@@ -470,7 +546,7 @@ def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo)
             hint="stock / last 30 days' sales" if cover is not None else "nothing sold in 30 days", id="cover",
             tone="alert" if cover and cover > 180 else None),
         kpi("Came in last 30 days", new30, hint=f"{int((d['p30'] > 0).sum()):,} designs bought", id="new"),
-        kpi("Older than 90 days", float(s.loc[s["age"] > 90, "left"].sum()),
+        kpi("Older than 90 days", int((s["age"] > 90).sum()), unit="designs",
             hint=f"{_lakh(float(s.loc[s['age'] > 90, 'value'].sum()))} since the last arrival", id="old"),
     ]
     hl = []
@@ -507,6 +583,8 @@ def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo)
         gd[name] = gd.get(name, 0.0) + q
     godown = [{"label": k, "value": v} for k, v in sorted(gd.items(), key=lambda x: -x[1]) if v > 0]
 
+    old = s[(s["left"] > 0) & (s["age"] > 90)]
+    old_photos = max(1, min(10, -(-len(old) * 30 // 100)))  # photos for the top 30% of them, at most 10
     big = s.sort_values(["left", "value"], ascending=False).head(24)
     new = d[d["p30"] > 0].sort_values(["p30", "s30"], ascending=False).head(12)
     return {
@@ -521,6 +599,9 @@ def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo)
         "ageing": ageing, "ageing_value": ageing_value,
         "flow": pcs_chart, "flow_value": val_chart, "flow_partial": partial,
         "godown": godown, "godown_note": "Easy Trade keeps godown stock by product only, so only the outfit filter applies here.",
+        "biggest_stock": pieces_per_design(s, photo, top=12, rest_cap=100_000, stuck_min=BIGGEST_STUCK_MIN),
+        "old_designs": pieces_per_design(old, photo, top=old_photos, rest_cap=100_000, pieces=False),
+        "trending": [design_card(r, photo) for _, r in d[d["s30"] > 0].sort_values(["s30", "sold_pct"], ascending=False).head(12).iterrows()],
         "biggest": [design_card(r, photo) for _, r in big.iterrows()],
         "arrivals": [design_card(r, photo) for _, r in new.iterrows()],
         "stock_table": _mix(d, "outfit", "Outfit"),
@@ -660,7 +741,7 @@ def _management(d: pd.DataFrame, m: pd.DataFrame, f: dict, stuck_opts: dict, pho
         "stuck_by_outfit": _hbar(stuck.groupby("outfit")["value"].sum(), "Value", 12),
         "stuck_options": {"idle": stuck_opts["idle"], "choices": IDLE_CHOICES, "from": stuck_opts.get("from"),
                           "to": stuck_opts.get("to"), "min_left": STUCK_MIN_LEFT},
-        "returns": [design_card(r, photo) for _, r in ret.head(40).iterrows()], "returns_count": len(ret),
+        "returns": [design_card(r, photo) for _, r in ret.head(40).iterrows()], "returns_count": len(ret), "slow_band": slowest_band_designs(d, stuck, photo), "rules": report_rules(),
         "mix": {"outfit": _mix(d, "outfit", "Outfit"), "fabric": _mix(d, "fabric", "Fabric"),
                 "band": _mix(d, "band", "Price band", order=BAND_ORDER), "colour": _mix(d[d["colour_group"] != ""], "colour_group", "Colour"),
                 "dept": _mix(d, "dept_name", "Range")},
