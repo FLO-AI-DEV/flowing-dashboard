@@ -424,23 +424,53 @@ def shops_table(rows: list[dict] | None) -> list[dict] | None:
     return out
 
 
+def _short_vno(desc, code) -> str:
+    """The vendor's design number for a list. Some are typed as several numbers or with '++' ("70452,70446,70437", "74269++"):
+    those show our own design code instead, which is always one clean name."""
+    d = str(desc or "").strip()
+    return d if d and d != code and len(d) <= 14 and not re.search(r"[,+]", d) else code
+
+
+def _photo_split(s: pd.DataFrame, top: int, stuck_min: float | None):
+    """The stock designs, most pieces first, split into those that get a photo and the rest."""
+    s = s[s["left"] > 0].sort_values(["left", "value"], ascending=False)
+    if stuck_min is None:
+        return s, s.head(top), s.iloc[top:]
+    shown = s[s["left"] / s["kept"].clip(lower=1) * 100 > stuck_min].head(top)
+    return s, shown, s[~s["id"].isin(shown["id"])]
+
+
+def old_photo_count(n: int) -> int:
+    """Older than 90 days: photos for the top 30% of the designs, at most 10 (at least 1)."""
+    return max(1, min(10, -(-n * 30 // 100)))
+
+
+def design_list(d: pd.DataFrame, kind: str) -> list[dict]:
+    """Every design of a list that has no photo card, as plain rows (loaded when the list is opened).
+    kind "biggest": the biggest-stock list; kind "old": designs whose last lot came in more than 90 days ago."""
+    s = d[d["left"] > 0]
+    if kind == "old":
+        s = s[s["age"] > 90]
+        _, _, rest = _photo_split(s, old_photo_count(len(s)), None)
+    else:
+        _, _, rest = _photo_split(s, 12, BIGGEST_STUCK_MIN)
+    return [{"id": int(r["id"]), "code": r["code"], "vno": _short_vno(r["desc"], r["code"]), "colour": r["colour"], "rate": float(r["rate"]),
+             "stock": int(r["left"]), "value": float(r["value"]), "sold_pct": float(r["sold_pct"]), "age": int(r["age"]),
+             "last_in": _day(r["last_in"])} for _, r in rest.iterrows()]
+
+
 def pieces_per_design(s: pd.DataFrame, photo, top: int = PHOTO_TOP, rest_cap: int = 300, pieces: bool = True,
                       stuck_min: float | None = None) -> dict:
     """Pieces in stock per design, most first. The first `top` designs come with their photo; with `top` or fewer, all of them do.
     The rest are only design numbers with their pieces (capped, with how many more there are).
     With `stuck_min` (a percent), only designs with more than that share of what was kept still unsold get a photo
     (the first `top` of them); every other design is a design number with its figures."""
-    s = s[s["left"] > 0].sort_values(["left", "value"], ascending=False)
-    if stuck_min is None:
-        shown, rest = s.head(top), s.iloc[top:]
-    else:
-        shown = s[s["left"] / s["kept"].clip(lower=1) * 100 > stuck_min].head(top)
-        rest = s[~s["id"].isin(shown["id"])]
+    s, shown, rest = _photo_split(s, top, stuck_min)
     return {"designs": int(len(s)), "pieces": int(s["left"].sum()), "value": float(s["value"].sum()), "show_pieces": pieces,
             "stuck_min": stuck_min,
             "top": [design_card(r, photo) for _, r in shown.iterrows()],
-            "rest": [{"id": int(r["id"]), "code": r["code"], "vno": r["desc"] if r["desc"] and r["desc"] != r["code"] else r["code"], "colour": r["colour"],
-                      "stock": int(r["left"]), "value": float(r["value"]), "sold_pct": float(r["sold_pct"])} for _, r in rest.head(rest_cap).iterrows()],
+            "rest": [{"id": int(r["id"]), "code": r["code"], "vno": _short_vno(r["desc"], r["code"]), "colour": r["colour"],
+                      "stock": int(r["left"]), "value": float(r["value"]), "sold_pct": float(r["sold_pct"]), "age": int(r["age"])} for _, r in rest.head(rest_cap).iterrows()],
             "rest_more": max(len(rest) - rest_cap, 0)}
 
 
@@ -583,10 +613,9 @@ def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo)
         gd[name] = gd.get(name, 0.0) + q
     godown = [{"label": k, "value": v} for k, v in sorted(gd.items(), key=lambda x: -x[1]) if v > 0]
 
-    one_vendor = len((f or {}).get("vendor") or []) == 1  # the list of every other design is only for one vendor
-    rest_cap = 100_000 if one_vendor else 0
     old = s[(s["left"] > 0) & (s["age"] > 90)]
-    old_photos = max(1, min(10, -(-len(old) * 30 // 100)))  # photos for the top 30% of them, at most 10
+    old_photos = old_photo_count(len(old))
+    rest_cap = 0  # the other designs are fetched when the list is opened (design_list)
     big = s.sort_values(["left", "value"], ascending=False).head(24)
     new = d[d["p30"] > 0].sort_values(["p30", "s30"], ascending=False).head(12)
     return {

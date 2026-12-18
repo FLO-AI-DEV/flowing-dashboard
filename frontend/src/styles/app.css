@@ -2142,6 +2142,9 @@ button.po-stat.link[aria-pressed="true"] { text-decoration: underline; color: va
 .inv-rules > div { background: var(--well); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; }
 .inv-rules b { color: var(--ink); font-size: var(--t-sm); }
 .inv-rules p { margin: 4px 0 0; font-size: var(--t-xs); color: var(--muted); line-height: 1.45; }
+.inv-list { margin-top: 6px; }
+.inv-list .field { max-width: 320px; }
+.inv-list .muted { font-size: var(--t-xs); color: var(--muted); }
 .inv-rest-note { margin: 12px 0 6px; font-size: var(--t-sm); color: var(--muted); }
 .inv-rest-note b { color: var(--ink); }
 .inv-rest { display: flex; flex-wrap: wrap; gap: 6px; }

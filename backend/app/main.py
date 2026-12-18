@@ -431,6 +431,15 @@ def inventory_shops(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], 
     return _envelope({"shops": inv.shops_table(rows)}, ds)
 
 
+@app.get("/api/inventory/designs", dependencies=[Depends(require_auth)])
+def inventory_designs(kind: str = "biggest", vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [],
+                      month: Multi = []):
+    """Every design of the Biggest stock / Older than 90 days list that has no photo card (loaded when the list is opened)."""
+    data, ds = _inventory_data()
+    f = _inv_filters(vendor, outfit, fabric, dept, band, month)
+    return _envelope({"kind": "old" if kind == "old" else "biggest", "rows": inv.design_list(inv.apply_filters(data["designs"], f), kind)}, ds)
+
+
 _NO_PHOTO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 150">'
              '<path d="M44 58h32l6 8h10v40H28V66h10z" fill="none" stroke="#a3abbb" stroke-width="3"/>'
              '<circle cx="60" cy="86" r="11" fill="none" stroke="#a3abbb" stroke-width="3"/>'
