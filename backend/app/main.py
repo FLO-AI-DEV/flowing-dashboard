@@ -50,6 +50,7 @@ from .dashboards import bills_no_po as bnp
 from .dashboards import purchase as purch
 from .dashboards import inventory as inv
 from .dashboards import inventory_pdf as inv_pdf
+from .dashboards import inventory_xlsx as inv_xlsx
 from .inventory_feed import InventoryFeed
 from . import nudges
 from .store import DEFAULT_PO_WINDOW, DEFAULT_RET_WINDOW, PO_WINDOWS, RET_WINDOWS, Dataset, DataStore, meta
@@ -441,6 +442,40 @@ def inventory_designs(kind: str = "biggest", rank: str = "pieces", table: int = 
     kind = "stuck" if kind == "stuck" else "biggest"
     return _envelope({"kind": kind, "rank": "sold" if rank == "sold" else "pieces",
                       **inv.design_list(inv.apply_filters(data["designs"], f), kind, "sold" if rank == "sold" else "pieces", _photo_url, bool(table))}, ds)
+
+
+@app.get("/api/inventory/designs.xlsx", dependencies=[Depends(require_auth)])
+def inventory_designs_xlsx(kind: str = "biggest", rank: str = "pieces", vendor: Multi = [], outfit: Multi = [], fabric: Multi = [],
+                           dept: Multi = [], band: Multi = [], month: Multi = []):
+    """One of the design lists (Biggest stock / Stuck stock) as an Excel file with a tiny photo on each row."""
+    data, ds = _inventory_data()
+    f = _inv_filters(vendor, outfit, fabric, dept, band, month)
+    kind = "stuck" if kind == "stuck" else "biggest"
+    rank = "sold" if rank == "sold" else "pieces"
+    d = inv.apply_filters(data["designs"], f)
+    feed = get_feed()
+    feed.photos.prefetch(inv_xlsx.photo_ids(d, kind, rank), limit_seconds=60)
+
+    def photo(i: int):
+        found, p = feed.photos.cached(i)
+        return p[0] if found and p else None
+
+    scope = inv_pdf.scope_name(f)
+    body = inv_xlsx.build_xlsx(d, kind, rank, scope, photo)
+    name = re.sub(r"[^A-Za-z0-9]+", "_", scope).strip("_")[:50] or "All_vendors"
+    return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{"Stuck_stock" if kind == "stuck" else "Biggest_stock"}_{name}_{now_ist():%d-%b-%Y}.xlsx"'})
+
+
+@app.get("/api/inventory/design/{design_id}", dependencies=[Depends(require_auth)])
+def inventory_design(design_id: int):
+    """One design with all its figures and its photo (what opens when a row of a table is clicked)."""
+    data, ds = _inventory_data()
+    d = data["designs"]
+    hit = d[d["id"] == design_id]
+    if hit.empty:
+        raise HTTPException(status_code=404, detail="That design is not in the stock read.")
+    return _envelope({"card": inv.design_card(hit.iloc[0], _photo_url)}, ds)
 
 
 _NO_PHOTO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 150">'

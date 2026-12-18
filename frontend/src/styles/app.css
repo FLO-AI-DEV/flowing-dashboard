@@ -2261,3 +2261,8 @@ button.perf-card.is-set { outline: 2px solid var(--accent); outline-offset: 1px;
 .kpi:has(.kpi-parts){display:flex;flex-direction:column}
 .kpi:has(.kpi-parts) .kpi-parts{margin-top:auto}
 .kpi:has(.kpi-parts) .kpi-value{margin-bottom:10px}
+
+.inv-row { cursor: pointer; }
+.inv-row:hover { background: var(--well); }
+button.inv-design { all: unset; display: flex; align-items: center; gap: 10px; min-width: 220px; cursor: pointer; text-align: left; }
+button.inv-design:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }

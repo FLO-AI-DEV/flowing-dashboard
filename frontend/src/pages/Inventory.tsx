@@ -1,6 +1,6 @@
 import { Download, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { download, apiUrl } from "../api/client";
+import { api, download, apiUrl } from "../api/client";
 import { useDashboard } from "../api/hooks";
 import { INVENTORY_KEYS, inventoryParams } from "../api/inventory";
 import type { Highlight, InvCard, InvFamily, InventoryData, InvMgmt, InvMonth, InvOps, InvDesignRows, InvPerDesign, InvShopsData, Notice, SeriesChart } from "../api/types";
@@ -134,8 +134,34 @@ const TAG_LABEL: Record<string, { label: string; tone: string; hint: string }> =
   new: { label: "New", tone: "", hint: "Came in during the last 30 days: too early to judge." },
 };
 
+/** Downloads one of the design lists as an Excel file (a tiny photo on each row, a filter on each column). */
+function ExcelButton({ kind, rank, params }: { kind: "biggest" | "stuck"; rank: "pieces" | "sold"; params: Record<string, string[]> }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await download("/inventory/designs.xlsx", { kind, rank, ...params }, kind === "stuck" ? "Stuck_stock.xlsx" : "Biggest_stock.xlsx");
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className="btn sm" onClick={go} disabled={busy} title="Every design of this list in Excel, with a tiny photo on each row">
+        <Download aria-hidden="true" />
+        {busy ? "Making the Excel…" : "Download Excel"}
+      </button>
+      {err && <span className="inv-err" role="alert">{err}</span>}
+    </>
+  );
+}
+
 /** Designs as a table: a tiny photo when there are fewer than 300. Click a column heading to sort it up or down (% sold, pieces left, value ...). */
-function DesignTable({ rows, pcs, first }: { rows: ListRow[]; pcs: boolean; first: { key: SortKey; asc: boolean } }) {
+function DesignTable({ rows, pcs, first, onOpen }: { rows: ListRow[]; pcs: boolean; first: { key: SortKey; asc: boolean }; onOpen: (id: number) => void }) {
   const [find, setFind] = useState("");
   const [sort, setSort] = useState(first);
   const [shown, setShown] = useState(LIST_STEP);
@@ -172,12 +198,12 @@ function DesignTable({ rows, pcs, first }: { rows: ListRow[]; pcs: boolean; firs
           </thead>
           <tbody>
             {found.slice(0, shown).map((r) => (
-              <tr key={r.id}>
+              <tr key={r.id} className="inv-row" onClick={() => onOpen(r.id)}>
                 <td>
-                  <div className="inv-design">
+                  <button type="button" className="inv-design" aria-label={`Open design ${r.vno}`} onClick={(e) => { e.stopPropagation(); onOpen(r.id); }}>
                     {photos && (r.photo ? <Photo card={{ photo: r.photo, code: r.code }} size="sm" /> : <span className="inv-ph sm"><span className="inv-ph-none">–</span></span>)}
                     <div><strong>{r.vno}</strong><div className="muted">{[r.vno !== r.code ? r.code : "", r.colour].filter(Boolean).join(" · ")}</div></div>
-                  </div>
+                  </button>
                 </td>
                 <td className="num">{fmtInt(r.sold)} of {fmtInt(r.kept)}</td>
                 <td className="num">{r.sold_pct.toFixed(0)}%</td>
@@ -202,14 +228,14 @@ function DesignTable({ rows, pcs, first }: { rows: ListRow[]; pcs: boolean; firs
 }
 
 /** Biggest stock: every design of the list, fetched when opened. */
-function DesignList({ kind, params, pcs }: { kind: "biggest" | "stuck"; params: Record<string, string[]>; pcs: boolean }) {
+function DesignList({ kind, params, pcs, onOpen }: { kind: "biggest" | "stuck"; params: Record<string, string[]>; pcs: boolean; onOpen: (id: number) => void }) {
   const q = useDashboard<InvDesignRows>("/inventory/designs", { kind, ...params });
   if (!q.data) return <p className="inv-rest-note">{q.error ? "Could not load the list. Try again." : "Loading the list…"}</p>;
-  return <DesignTable rows={q.data.rows} pcs={pcs} first={{ key: "stock", asc: false }} />;
+  return <DesignTable rows={q.data.rows} pcs={pcs} first={{ key: "stock", asc: false }} onOpen={onOpen} />;
 }
 
 /** Stuck stock, fetched when opened: two views of the same designs, by pieces stuck or by % sold (least sold first). Photos for the top 30% (at most 10), then every design in a table (one vendor). */
-function StuckDesigns({ params, single, onOpen }: { params: Record<string, string[]>; single: boolean; onOpen: (c: InvCard) => void }) {
+function StuckDesigns({ params, single, onOpen, onOpenId }: { params: Record<string, string[]>; single: boolean; onOpen: (c: InvCard) => void; onOpenId: (id: number) => void }) {
   const [rank, setRank] = useState<"pieces" | "sold">("pieces");
   const q = useDashboard<InvDesignRows>("/inventory/designs", { kind: "stuck", rank, table: single ? 1 : 0, ...params });
   const d = q.data;
@@ -220,12 +246,13 @@ function StuckDesigns({ params, single, onOpen }: { params: Record<string, strin
         <button type="button" aria-pressed={rank === "pieces"} onClick={() => setRank("pieces")}>By pieces stuck</button>
         <button type="button" aria-pressed={rank === "sold"} onClick={() => setRank("sold")}>By % sold (least first)</button>
       </div>
+      <ExcelButton kind="stuck" rank={rank} params={params} />
       {!d ? <p className="inv-rest-note">{q.error ? "Could not load the list. Try again." : "Loading the list…"}</p> : (
         <>
           <p className="inv-rest-note"><b>{fmtInt(d.designs)} {d.designs === 1 ? "design" : "designs"}</b> · {fmtInt(d.pieces)} pieces · {inr(d.value)} at purchase rate</p>
           <Cards cards={d.top} max={d.top.length} onOpen={onOpen} line={(c) => <><b>{fmtInt(c.stock)} pcs</b> stuck · {c.sold_pct.toFixed(0)}% sold · {c.idle} days no sale</>} />
           {!single && others > 0 && <p className="inv-rest-note">{fmtInt(others)} more designs. Pick one vendor above to list every one of them.</p>}
-          {single && d.rows.length > 0 && <DesignTable key={rank} rows={d.rows} pcs={false} first={rank === "sold" ? { key: "sold_pct", asc: true } : { key: "stock", asc: false }} />}
+          {single && d.rows.length > 0 && <DesignTable key={rank} rows={d.rows} pcs={false} first={rank === "sold" ? { key: "sold_pct", asc: true } : { key: "stock", asc: false }} onOpen={onOpenId} />}
         </>
       )}
     </>
@@ -233,7 +260,7 @@ function StuckDesigns({ params, single, onOpen }: { params: Record<string, strin
 }
 
 /** A design list: the first few designs with their photo; the other designs open as a searchable table (single vendor only). */
-function PerDesign({ d, onOpen, none, single, kind, params }: { d: InvPerDesign; onOpen: (c: InvCard) => void; none: string; single: boolean; kind: "biggest" | "stuck"; params: Record<string, string[]> }) {
+function PerDesign({ d, onOpen, onOpenId, none, single, kind, params }: { d: InvPerDesign; onOpen: (c: InvCard) => void; onOpenId: (id: number) => void; none: string; single: boolean; kind: "biggest" | "stuck"; params: Record<string, string[]> }) {
   const pcs = d.show_pieces !== false;
   const [listOpen, setListOpen] = useState(false);
   if (!d.designs) return <Empty>{none}</Empty>;
@@ -247,12 +274,13 @@ function PerDesign({ d, onOpen, none, single, kind, params }: { d: InvPerDesign;
         line={(c) => pcs ? <><b>{fmtInt(c.stock)} pcs</b> · {inr(c.value)}{d.stuck_min != null && <> · {c.sold_pct.toFixed(0)}% sold</>}</> : <><b>{c.age} days</b> since last lot · {c.sold_pct.toFixed(0)}% sold</>} />
       {!single && others > 0 && <p className="inv-rest-note">{fmtInt(others)} more designs. Pick one vendor above to list every one of them.</p>}
       {d.new_excluded ? <p className="inv-rest-note">{fmtInt(d.new_excluded)} designs that came in during the last 30 days are not counted here: see Just in below.</p> : null}
+      {d.designs > 0 && <ExcelButton kind={kind} rank="pieces" params={params} />}
       {single && d.designs > 0 && (
         <>
           <button type="button" className="sl-more-btn" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>
             {listOpen ? "Hide" : "Show"} all {fmtInt(d.designs)} designs in a table
           </button>
-          {listOpen && <DesignList kind={kind} params={params} pcs={pcs} />}
+          {listOpen && <DesignList kind={kind} params={params} pcs={pcs} onOpen={onOpenId} />}
         </>
       )}
     </>
@@ -348,6 +376,10 @@ function Operations({ d, notices, toggle, values, fabricKnown }: { d: InvOps; no
   const [open, setOpen] = useState<InvCard | null>(null);
   const [money, setMoney] = useState(false);
   const [showOld, setShowOld] = useState(false);
+  /** A table row was clicked: fetch that design's full details and open it large. */
+  const openId = (id: number) => {
+    api<{ card: InvCard }>(`/inventory/design/${id}`).then((r) => setOpen(r.card)).catch(() => undefined);
+  };
   return (
     <>
       <DataNotes notices={notices} />
@@ -355,7 +387,7 @@ function Operations({ d, notices, toggle, values, fabricKnown }: { d: InvOps; no
       <Briefing items={d.highlights} />
       {d.biggest_stock && (
         <Panel title="Biggest stock now" sub="Designs holding the most pieces. Photos for the ones with more than 30% of their lot still unsold; every other design follows as design number with its figures. Click a photo to see it large.">
-          <PerDesign d={d.biggest_stock} onOpen={setOpen} none="No stock." single={values.vendor?.length === 1} kind="biggest" params={listParams(values)} />
+          <PerDesign d={d.biggest_stock} onOpen={setOpen} onOpenId={openId} none="No stock." single={values.vendor?.length === 1} kind="biggest" params={listParams(values)} />
         </Panel>
       )}
       <Panel title="Trending (last 30 days)" sub="The designs that sold the most in the last 30 days.">
@@ -367,7 +399,7 @@ function Operations({ d, notices, toggle, values, fabricKnown }: { d: InvOps; no
       </Panel>
       <Panel title="Just in (last 30 days)" sub="Designs bought in the last 30 days and how they have started.">
         {d.arrivals.length ? (
-          <Cards cards={d.arrivals} max={12} onOpen={setOpen} line={(c) => <><b>{fmtInt(c.s30)} sold</b> of {fmtInt(c.kept)} · {fmtInt(c.stock)} left</>} />
+          <Cards cards={d.arrivals} max={12} onOpen={setOpen} line={(c) => <><b>{fmtInt(c.sold)} sold</b> of {fmtInt(c.kept)} · {fmtInt(c.stock)} left</>} />
         ) : (
           <Empty>Nothing came in during the last 30 days.</Empty>
         )}
@@ -377,7 +409,7 @@ function Operations({ d, notices, toggle, values, fabricKnown }: { d: InvOps; no
         <Panel title="Stuck stock" sub="Last lot over 30 days old, and either under 30% sold, or 10+ pieces left with no sale for 60+ days." right={
           d.stuck_designs.designs ? <button type="button" className="sl-more-btn" onClick={() => setShowOld(!showOld)}>{showOld ? "Hide" : `Show ${fmtInt(d.stuck_designs.designs)} ${d.stuck_designs.designs === 1 ? "design" : "designs"}`}</button> : undefined
         }>
-          {!d.stuck_designs.designs ? <Empty>No design is stuck.</Empty> : showOld ? <StuckDesigns params={listParams(values)} single={values.vendor?.length === 1} onOpen={setOpen} /> : <p className="inv-rest-note">Tap Show to see them: by pieces stuck, or by % sold.</p>}
+          {!d.stuck_designs.designs ? <Empty>No design is stuck.</Empty> : showOld ? <StuckDesigns params={listParams(values)} single={values.vendor?.length === 1} onOpen={setOpen} onOpenId={openId} /> : <p className="inv-rest-note">Tap Show to see them: by pieces stuck, or by % sold.</p>}
         </Panel>
         </div>
       )}

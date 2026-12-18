@@ -488,21 +488,30 @@ def design_tags(r) -> list[str]:
     return tags
 
 
-def design_list(d: pd.DataFrame, kind: str, rank: str = "pieces", photo=None, rows: bool = True) -> dict:
-    """A list of designs, loaded when it is opened: every design as a row (movement figures and how it is doing), and for "stuck" the
-    photo cards too. kind "biggest": designs holding the most pieces that came in more than 30 days ago (new arrivals are in Just in);
-    kind "stuck": stuck stock (see stuck_now). rank "sold": the least sold first (0% sold at the top);
-    "pieces": the most pieces first. It decides who gets a photo card. Under 300 rows each row also carries a tiny photo."""
+TAG_WORDS = {"good": "Selling well", "zero": "0% sold", "low": "Under 30% sold", "stuck60": "No sale for 60+ days", "piling": "Piling up", "new": "New"}
+
+
+def list_frame(d: pd.DataFrame, kind: str, rank: str = "pieces") -> tuple[pd.DataFrame, pd.DataFrame, float]:
+    """The designs of a list, in order: (all of them, the ones that get a photo card, pieces in stock for the filters picked).
+    kind "biggest": the most pieces first among designs whose last lot came in more than 30 days ago (new ones are in Just in);
+    kind "stuck": stuck stock (see stuck_now); rank "sold" puts the least sold first (0% sold at the top), "pieces" the most pieces."""
     s = d[d["left"] > 0]
-    total = float(s["left"].sum()) or 1.0   # every piece in stock for the filters picked: a design's share is out of this
-    top_cards: list[dict] = []
+    total = float(s["left"].sum()) or 1.0   # a design's share is out of every piece in stock for the filters picked
     if kind == "stuck":
         s = stuck_now(s)
         s, shown, _ = _photo_split(s, old_photo_count(len(s)), None, stuck_first=(rank == "sold"))
-        top_cards = [design_card(r, photo or (lambda _i: None)) for _, r in shown.iterrows()]
     else:
         s = s[s["age"] > NEW_DAYS]
-        s, _, _ = _photo_split(s, 12, BIGGEST_STUCK_MIN)
+        s, shown, _ = _photo_split(s, 12, BIGGEST_STUCK_MIN)
+        shown = shown.iloc[0:0]
+    return s, shown, total
+
+
+def design_list(d: pd.DataFrame, kind: str, rank: str = "pieces", photo=None, rows: bool = True) -> dict:
+    """A list of designs, loaded when it is opened: every design as a row (movement figures and how it is doing), and for "stuck" the
+    photo cards too. Under 300 rows each row also carries a tiny photo."""
+    s, shown, total = list_frame(d, kind, rank)
+    top_cards = [design_card(r, photo or (lambda _i: None)) for _, r in shown.iterrows()] if kind == "stuck" else []
     tiny = photo is not None and len(s) <= 300
     out = [{"id": int(r["id"]), "code": r["code"], "vno": _short_vno(r["desc"], r["code"]), "colour": r["colour"], "rate": float(r["rate"]),
             "stock": int(r["left"]), "value": float(r["value"]), "kept": int(r["kept"]), "sold": int(r["sold"]), "sold_pct": float(r["sold_pct"]),
