@@ -583,6 +583,8 @@ def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo)
         gd[name] = gd.get(name, 0.0) + q
     godown = [{"label": k, "value": v} for k, v in sorted(gd.items(), key=lambda x: -x[1]) if v > 0]
 
+    one_vendor = len((f or {}).get("vendor") or []) == 1  # the list of every other design is only for one vendor
+    rest_cap = 100_000 if one_vendor else 0
     old = s[(s["left"] > 0) & (s["age"] > 90)]
     old_photos = max(1, min(10, -(-len(old) * 30 // 100)))  # photos for the top 30% of them, at most 10
     big = s.sort_values(["left", "value"], ascending=False).head(24)
@@ -599,8 +601,8 @@ def _operations(d: pd.DataFrame, m: pd.DataFrame, masters: dict, f: dict, photo)
         "ageing": ageing, "ageing_value": ageing_value,
         "flow": pcs_chart, "flow_value": val_chart, "flow_partial": partial,
         "godown": godown, "godown_note": "Easy Trade keeps godown stock by product only, so only the outfit filter applies here.",
-        "biggest_stock": pieces_per_design(s, photo, top=12, rest_cap=100_000, stuck_min=BIGGEST_STUCK_MIN),
-        "old_designs": pieces_per_design(old, photo, top=old_photos, rest_cap=100_000, pieces=False),
+        "biggest_stock": pieces_per_design(s, photo, top=12, rest_cap=rest_cap, stuck_min=BIGGEST_STUCK_MIN),
+        "old_designs": pieces_per_design(old, photo, top=old_photos, rest_cap=rest_cap, pieces=False),
         "trending": [design_card(r, photo) for _, r in d[d["s30"] > 0].sort_values(["s30", "sold_pct"], ascending=False).head(12).iterrows()],
         "biggest": [design_card(r, photo) for _, r in big.iterrows()],
         "arrivals": [design_card(r, photo) for _, r in new.iterrows()],
