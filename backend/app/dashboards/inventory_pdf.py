@@ -337,6 +337,25 @@ def _plan(d: pd.DataFrame, stuck_opts: dict) -> dict:
     return p
 
 
+SCORE_ROWS = 20
+TAG_NAMES = [("low", "Under 30% sold", "last lot over 30 days old, less than 30% of it sold"),
+             ("good", "Selling well", "20+ sold, 70%+ of what we had, a sale in the last 60 days"),
+             ("zero", "0% sold", "nothing sold since it came in"),
+             ("stuck60", "No sale for 60+ days", "pieces in stock, no sale for 60 days or more"),
+             ("piling", "Piling up", "20+ pieces, more than 3 months of what it sells"),
+             ("new", "New (last 30 days)", "too early to judge")]
+
+
+def _score(left: pd.DataFrame) -> dict:
+    """The analyst view of the designs in stock: how each is doing, the least sold with stock to worry about, and the best sellers."""
+    tags = [inv.design_tags(r) for _, r in left.iterrows()]
+    left = left.assign(_tags=tags)
+    old = inv.stuck_now(left)
+    worst = old.sort_values(["sold_pct", "value"], ascending=[True, False]).head(SCORE_ROWS)
+    best = left[left["sold"] >= inv.REPEAT_MIN_SOLD].sort_values(["sold", "sold_pct"], ascending=False).head(SCORE_ROWS)
+    return {"left": left, "worst": worst, "best": best, "stuck": old}
+
+
 def report_photo_ids(data: dict, filters: dict, stuck_opts: dict) -> list[int]:
     """The designs whose photos the PDF shows (fetched before it is built, 10 per call)."""
     d = inv.apply_filters(data["designs"], filters)
@@ -346,6 +365,8 @@ def report_photo_ids(data: dict, filters: dict, stuck_opts: dict) -> list[int]:
     ids: list[int] = [int(i) for i in p["rep"].head(10)["id"]]  # the re-order list's first photos are fetched before anything else
     for x in p["groups"]:
         ids += [int(i) for i in x["g"].head(5)["id"]]
+    sc = _score(p["left"])
+    ids += [int(i) for i in sc["worst"]["id"]] + [int(i) for i in sc["best"]["id"]]
     ids += [int(i) for i in p["singles"]["id"]] + [int(i) for i in p["rep"].head(30)["id"]] + [int(i) for i in p["new"]["id"]]
     if p["slow"]:
         ids += [c["id"] for c in p["slow"]["cards"]]
@@ -611,6 +632,66 @@ def build_pdf(data: dict, filters: dict, stuck_opts: dict, photo, shops: list[di
         rows = [[_p(_e(x["shop"]).upper(), "cell"), f"{x['pcs']:,}", rs_k(x["value"]), f"{x['designs']:,}", x["last_bought"],
                  _p(_c(f"{x['returned']:,}", "red") if x["returned"] >= max(100, 0.3 * x["pcs"]) else f"{x['returned']:,}", "cellr")] for x in rows_s[:12]]
         story.append(_table(["Shop", "Pieces", "Value", "Designs", "Last bought", "Returned"], rows, [0.36, 0.11, 0.14, 0.11, 0.15, 0.13]))
+
+    # ---- design scorecard: how every design in stock is doing, least sold first, best sellers
+    sc = _score(left)
+    sl = sc["left"]
+    if len(sl):
+        total_v = float(sl["value"].sum()) or 1.0
+        rows = []
+        for key, name, hint in TAG_NAMES:
+            part = sl[[key in t for t in sl["_tags"]]]
+            rows.append([_p(f"<b>{name}</b><br/><font size=7.2 color='{HEX['muted']}'>{hint}</font>"), f"{len(part):,}", f"{int(part['left'].sum()):,}",
+                         rs_k(part["value"].sum()), f"{part['value'].sum() / total_v * 100:.0f}%"])
+        rest = sl[[not t for t in sl["_tags"]]]
+        rows.append([_p(f"<b>Slow, but not stuck</b><br/><font size=7.2 color='{HEX['muted']}'>none of the above</font>"), f"{len(rest):,}",
+                     f"{int(rest['left'].sum()):,}", rs_k(rest["value"].sum()), f"{rest['value'].sum() / total_v * 100:.0f}%"])
+        story += [PageBreak(), _Section("Design scorecard", NAVY), Spacer(1, 4),
+                  _p("How each design in stock is doing. A design can sit in more than one row (for example 0% sold and piling up), so the rows add up to more "
+                     "than the stock. Sold of had = pieces sold out of the pieces we had to sell: 998 of 1,000 is a proven seller, 5 of 5 is too few to tell. "
+                     "% of stock = the share of all pieces in stock that the design holds.", "note"),
+                  _table(["How it is doing", "Designs", "Pieces left", "Stock value", "Share of value"], rows, [0.46, 0.12, 0.14, 0.14, 0.14])]
+
+        def score_rows(part: pd.DataFrame) -> list:
+            return [[_design_cell(r), f"{int(r['sold']):,} of {int(r['kept']):,}", f"{r['sold_pct']:.0f}%", f"{int(r['s30']):,}", f"{int(r['left']):,}",
+                     f"{r['left'] / stock_pcs * 100:.1f}%", rs_k(r["value"]), f"{int(r['idle'])}", f"{int(r['age'])}"] for _, r in part.iterrows()]
+
+        stock_pcs = float(sl["left"].sum()) or 1.0
+        heads = ["Design", "Sold of had", "% sold", "Last 30 days", "Left", "% of stock", "Value", "No sale for (days)", "Lot age (days)"]
+        wts = [0.22, 0.12, 0.08, 0.1, 0.08, 0.09, 0.09, 0.12, 0.10]
+        w = sc["worst"]
+        story += [_p("Least sold first", "h2r"),
+                  _p(f"The {len(w)} lowest-% designs among the stuck stock: last lot over {inv.NEW_DAYS} days old, 2+ pieces left, and either under {inv.LOW_SOLD_PCT}% sold or "
+                     f"no sale for {inv.IDLE_DAYS}+ days (new designs are left out: too early to judge). {len(sc['stuck']):,} designs are stuck in all, "
+                     f"{int(sc['stuck']['left'].sum()):,} pieces, {rs_k(sc['stuck']['value'].sum())}. Lowest % first, then the most money tied up.", "note")]
+        story.append(_table(heads, score_rows(w), wts, photo, [int(i) for i in w["id"]]) if len(w) else _p("No design in stock fits this.", "note"))
+        b = sc["best"]
+        story += [_p("Best sellers", "h2"), _p(f"The {len(b)} designs with the most pieces sold (at least {inv.REPEAT_MIN_SOLD} sold). Look at Left and No sale for: "
+                                               "a best seller with stock and no recent sale has stopped selling.", "note")]
+        story.append(_table(heads, score_rows(b), wts, photo, [int(i) for i in b["id"]]) if len(b) else _p("No design has sold enough yet.", "note"))
+
+    # ---- movement: month by month, and by vendor
+    pcs_chart, _val, _partial = inv._months_view(data.get("months"), filters)
+    cats = pcs_chart["categories"]
+    mv: list = []
+    if cats:
+        bo, so_ = (pcs_chart["series"][0]["values"], pcs_chart["series"][1]["values"])
+        rows = [[c, f"{int(b):,}", f"{int(x):,}", _p(f"{b - x:+,.0f}", "cellr")] for c, b, x in zip(cats, bo, so_)]
+        mv += [_p("Came in and went out, month by month", "h2"),
+               _p("Pieces bought against pieces sold (after shop returns) in each month this year. Sold above bought means the stock is shrinking.", "note"),
+               _table(["Month", "Bought", "Sold", "Stock change"], rows, [0.34, 0.22, 0.22, 0.22])]
+    if len(set(d["vendor"])) > 1:
+        sv = stuck.groupby("vendor")["value"].sum()
+        g = d.groupby("vendor").agg(designs=("id", "count"), bought=("bought", "sum"), kept=("kept", "sum"), sold=("sold", "sum"), s30=("s30", "sum"),
+                                    left=("left", "sum"), value=("value", "sum")).sort_values("sold", ascending=False).head(15)
+        rows = [[_p(_e(v), "cell"), f"{int(r['designs']):,}", f"{int(r['bought']):,}", f"{int(r['sold']):,}", f"{pct(r['sold'], r['kept']):.0f}%",
+                 f"{int(r['s30']):,}", f"{int(r['left']):,}", rs_k(r["value"]), _p(_c(rs_k(sv.get(v, 0)), "red") if sv.get(v, 0) > 0 else "-", "cellr")]
+                for v, r in g.iterrows()]
+        mv += [_p("Movement by vendor", "h2"), _p("Top 15 vendors by pieces sold: what came in, what sold, what is still here and how much of it is stuck.", "note"),
+               _table(["Vendor", "Designs", "Bought", "Sold", "Sold %", "Sold, last 30 days", "In stock", "Stock value", "Stuck value"], rows,
+                      [0.25, 0.08, 0.09, 0.08, 0.08, 0.11, 0.09, 0.11, 0.11])]
+    if mv:
+        story += [PageBreak(), _Section("Movement", NAVY), Spacer(1, 4)] + mv
 
     # ---- rules to remember
     advice = []

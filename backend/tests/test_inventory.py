@@ -524,16 +524,63 @@ def test_a_copy_kept_from_before_the_60_day_figure_still_parses():
     assert inv.parse_snapshot(snap, today=TODAY)["designs"]["s60"].notna().all()
 
 
-def test_design_list_has_the_designs_without_a_photo_card(data):
+def test_design_list_has_every_design_of_the_list(data):
     from app.dashboards import inventory as inv
 
     d = data["designs"]
-    stock = int((d["left"] > 0).sum())
-    old = int(((d["left"] > 0) & (d["age"] > 90)).sum())
-    stuck = int(((d["left"] > 0) & (d["left"] / d["kept"].clip(lower=1) * 100 > 30)).sum())
-    for kind, n, top in (("biggest", stock, min(12, stuck)), ("old", old, inv.old_photo_count(old))):
-        rows = inv.design_list(d, kind)
-        assert len(rows) == max(n - top, 0)
-        assert all({"id", "code", "vno", "stock", "value", "sold_pct", "age", "rate"} <= set(r) for r in rows)
+    stock = d[d["left"] > 0]
+    for kind, want in (("biggest", int((stock["age"] > inv.NEW_DAYS).sum())), ("stuck", len(inv.stuck_now(stock)))):
+        out = inv.design_list(d, kind)
+        assert len(out["rows"]) == out["designs"] == want
+        assert all({"id", "code", "vno", "stock", "value", "sold", "kept", "sold_pct", "s30", "idle", "age", "rate", "tags"} <= set(r) for r in out["rows"])
     assert inv.old_photo_count(0) == 1 and inv.old_photo_count(2) == 1 and inv.old_photo_count(20) == 6 and inv.old_photo_count(1989) == 10
     assert inv._short_vno("70452,70446,70437", "FW01- 1-RED") == "FW01- 1-RED" and inv._short_vno("74269++", "C") == "C" and inv._short_vno("74546", "C") == "74546"
+
+
+def test_stuck_stock_puts_the_least_sold_first():
+    import pandas as pd
+    from app.dashboards import inventory as inv
+
+    n = 6
+    s = pd.DataFrame({"id": range(1, n + 1), "code": [f"D{i}" for i in range(1, n + 1)], "desc": "", "colour": "Red", "family": "D", "vendor": "V",
+                      "outfit": "Suit", "fabric": "Cotton", "dept_name": "R", "rate": 100.0, "left": [60, 50, 40, 30, 20, 10],
+                      "value": [6000.0, 5000, 4000, 3000, 2000, 1000], "bought": 100, "kept": 100, "sold": 0,
+                      "sold_pct": [68.0, 90.0, 0.0, 10.0, 0.0, 50.0], "s30": 0, "s60": 0, "s90": 0, "speed": 1.0, "shops": 1, "idle": 100, "age": 200,
+                      "back_pct": 0.0, "sr": 0, "pr": 0, "first_in": pd.NaT, "last_in": pd.NaT, "lsl": pd.NaT})
+    out = inv.pieces_per_design(s, lambda i: None, top=2, pieces=False, stuck_first=True)
+    assert [c["code"] for c in out["top"]] == ["D3", "D5"]  # the two 0%-sold designs, most money first
+    assert [r["code"] for r in out["rest"]][:2] == ["D4", "D6"]
+    assert [r["code"] for r in inv.design_list(s, "stuck", "sold")["rows"]][:4] == ["D3", "D5", "D4", "D6"]  # same order in the table
+    by_pieces = inv.design_list(s, "stuck", "pieces")
+    assert [c["code"] for c in by_pieces["top"]] == ["D1", "D2"] and by_pieces["designs"] == 6  # ranked by pieces instead
+
+
+def test_a_design_with_stock_is_never_one_hundred_percent_sold():
+    from app.dashboards import inventory as inv
+
+    # opening 80, sent back 2, sold 92 less 14 returned = 78 of 78 "kept" - but 5 pieces came in through a job-work receipt
+    row = design(9, 5, op=80, pr=2, sl=92, sr=14, lsl="20260707", fpu="", lpu="")
+    snap = {"fetched_at": 1_796_400_000.0, "designs": [row + "\n", "", "", ""], "months": MONTHS, "masters": MASTERS}
+    d = inv.parse_snapshot(snap, {}, today=TODAY)["designs"].iloc[0]
+    assert d["left"] == 5 and d["sold"] == 78 and d["kept"] == 83 and 90 < d["sold_pct"] < 100
+
+
+def test_design_tags_say_how_a_design_is_doing():
+    from app.dashboards.inventory import design_tags
+
+    base = {"age": 200, "sold": 0, "idle": 100, "left": 50, "speed": 0.0, "sold_pct": 0.0}
+    assert design_tags(base | {"age": 10}) == ["new"]                      # bought just now: too early to judge
+    assert design_tags(base) == ["zero", "stuck60", "piling"]              # nothing sold, no sale for 100 days, 50 pcs sitting
+    good = base | {"sold": 998, "sold_pct": 99.8, "idle": 5, "left": 2, "speed": 90.0}
+    assert design_tags(good) == ["good"]                                   # 998 of 1000 and still selling
+    assert design_tags(good | {"sold": 5, "sold_pct": 100.0}) == []        # 5 of 5 is too few sales to call it good
+    assert design_tags(good | {"left": 400, "speed": 50.0}) == ["piling", "good"]  # sells, but 8 months of stock is too much
+
+
+def test_stuck_stock_catches_small_lots_that_sell_under_30_percent():
+    import pandas as pd
+    from app.dashboards.inventory import stuck_now
+
+    s = pd.DataFrame({"code": ["small", "big_idle", "new", "one_left", "selling", "forty_idle"], "left": [2, 40, 3, 1, 5, 4],
+                      "idle": [10, 90, 5, 10, 10, 90], "age": [45, 200, 20, 45, 45, 120], "sold_pct": [29.9, 50.0, 0.0, 10.0, 80.0, 40.0]})
+    assert list(stuck_now(s)["code"]) == ["small", "big_idle", "forty_idle"]   # 2 of 3 unsold, and the big one that stopped; not new, 1 piece, or selling

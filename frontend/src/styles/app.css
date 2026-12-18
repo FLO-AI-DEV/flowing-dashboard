@@ -2143,6 +2143,15 @@ button.po-stat.link[aria-pressed="true"] { text-decoration: underline; color: va
 .inv-rules b { color: var(--ink); font-size: var(--t-sm); }
 .inv-rules p { margin: 4px 0 0; font-size: var(--t-xs); color: var(--muted); line-height: 1.45; }
 .inv-list { margin-top: 6px; }
+.inv-sort { all: unset; cursor: pointer; white-space: nowrap; }
+.inv-sort:hover { color: var(--ink); }
+.inv-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.inv-tags button { all: unset; cursor: pointer; border: 1px solid var(--rule-strong); border-radius: 999px; padding: 3px 10px; font-size: var(--t-xs); color: var(--muted); }
+.inv-tags button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.inv-tag { display: inline-block; border-radius: 6px; padding: 1px 7px; margin-right: 4px; font-size: var(--t-xs); background: var(--well); color: var(--muted); white-space: nowrap; }
+.inv-tag.pos { color: var(--pos, #1a7f4b); }
+.inv-tag.neg { color: var(--neg, #b3261e); }
+.inv-tag.warn { color: var(--warn, #a5640c); }
 .inv-list .field { max-width: 320px; }
 .inv-list .muted { font-size: var(--t-xs); color: var(--muted); }
 .inv-rest-note { margin: 12px 0 6px; font-size: var(--t-sm); color: var(--muted); }

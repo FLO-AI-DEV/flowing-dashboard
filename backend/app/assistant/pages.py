@@ -83,7 +83,7 @@ PAGES: dict[str, Page] = {p.key: p for p in [
                                                          "fast movers", "fast selling", "designs to repeat", "what to repeat",
                                                          "reorder", "re-order", "repeat order", "godown", "maal", "ageing"),
          "Live stock from Easy Trade (this financial year, opening stock counted from 1 April): pieces and value in "
-         "stock, sold in the last 30 days, days of cover, stock older than 90 days; what to repeat (fast movers that "
+         "stock, sold in the last 30 days, days of cover, stuck stock (no sale for 60+ days, or under 30% sold); what to repeat (fast movers that "
          "are selling out, with a top-up quantity), what is stuck (10+ pcs and no sale for 60+ days), designs shops "
          "send back, and how stock sells by outfit (cordset, 3 pc suit, kurti...), fabric, price band, colour, "
          "department and vendor. It has a vendor filter and a Download report button (PDF).",

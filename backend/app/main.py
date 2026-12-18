@@ -432,12 +432,15 @@ def inventory_shops(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], 
 
 
 @app.get("/api/inventory/designs", dependencies=[Depends(require_auth)])
-def inventory_designs(kind: str = "biggest", vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [],
-                      month: Multi = []):
-    """Every design of the Biggest stock / Older than 90 days list that has no photo card (loaded when the list is opened)."""
+def inventory_designs(kind: str = "biggest", rank: str = "pieces", table: int = 1, vendor: Multi = [], outfit: Multi = [], fabric: Multi = [],
+                      dept: Multi = [], band: Multi = [], month: Multi = []):
+    """The Biggest stock / Stuck stock list, loaded when it is opened: for "stuck" the photo cards (ranked by pieces or by the
+    least sold), and every other design as a row (table=1, only asked for one vendor)."""
     data, ds = _inventory_data()
     f = _inv_filters(vendor, outfit, fabric, dept, band, month)
-    return _envelope({"kind": "old" if kind == "old" else "biggest", "rows": inv.design_list(inv.apply_filters(data["designs"], f), kind)}, ds)
+    kind = "stuck" if kind == "stuck" else "biggest"
+    return _envelope({"kind": kind, "rank": "sold" if rank == "sold" else "pieces",
+                      **inv.design_list(inv.apply_filters(data["designs"], f), kind, "sold" if rank == "sold" else "pieces", _photo_url, bool(table))}, ds)
 
 
 _NO_PHOTO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 150">'
