@@ -122,7 +122,7 @@ function Cards({ cards, line, onOpen, max = 24 }: { cards: InvCard[]; line: (c: 
 }
 
 const LIST_STEP = 200;
-const listParams = (v: Record<string, string[]>) => ({ vendor: v.vendor ?? [], outfit: v.outfit ?? [], fabric: v.fabric ?? [], dept: v.dept ?? [], band: v.band ?? [], month: v.month ?? [] });
+const listParams = (v: Record<string, string[]>) => ({ vendor: v.vendor ?? [], city: v.city ?? [], outfit: v.outfit ?? [], fabric: v.fabric ?? [], dept: v.dept ?? [], band: v.band ?? [], month: v.month ?? [] });
 type ListRow = InvDesignRows["rows"][number];
 type SortKey = "sold_pct" | "sold" | "s30" | "stock" | "share" | "value" | "idle" | "age";
 const TAG_LABEL: Record<string, { label: string; tone: string; hint: string }> = {
@@ -703,7 +703,7 @@ export default function Inventory() {
       setBusy(false);
     }
   };
-  const filterCount = ["vendor", "outfit", "fabric", "dept", "band", "month"].reduce((n, k) => n + (values[k]?.length ? 1 : 0), 0);
+  const filterCount = ["vendor", "city", "outfit", "fabric", "dept", "band", "month"].reduce((n, k) => n + (values[k]?.length ? 1 : 0), 0);
   return (
     <div className="page inv-page">
       <PageState q={q}>
@@ -741,6 +741,7 @@ export default function Inventory() {
             {err && <p className="inv-err" role="alert">{err}</p>}
             <FilterBar active={filterCount} onReset={() => { reset(); }}>
               <MultiSelect label="Month" options={d.options.month ?? []} value={values.month} onChange={(v) => set("month", v)} pretty={asIs} />
+              <MultiSelect label="City" options={d.options.city ?? []} value={values.city} onChange={(v) => set("city", v)} pretty={asIs} />
               <MultiSelect label="Vendor" options={d.options.vendor ?? []} value={values.vendor} onChange={(v) => set("vendor", v)} pretty={asIs} />
               <MultiSelect label="Outfit" options={d.options.outfit ?? []} value={values.outfit} onChange={(v) => set("outfit", v)} pretty={asIs} />
               <MultiSelect label="Fabric" options={d.options.fabric ?? []} value={values.fabric} onChange={(v) => set("fabric", v)} pretty={asIs} />

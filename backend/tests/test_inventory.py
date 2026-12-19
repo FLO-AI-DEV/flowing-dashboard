@@ -612,3 +612,15 @@ def test_a_design_list_downloads_as_excel_with_photos():
     names = zipfile.ZipFile(io.BytesIO(out)).namelist()
     assert len([m for m in names if "media/" in m]) == 2   # D1 and D3 (D2 has none, D4 has one piece left so is not stuck)
     assert x.photo_ids(s, "stuck", "sold") == [3, 1, 2]    # least sold first
+
+
+def test_city_filter_narrows_the_vendor_list():
+    import pandas as pd
+    from app.dashboards import inventory as inv
+
+    d = pd.DataFrame({"vendor": ["A", "B", "C"], "city": ["Jaipur", "Surat", "Jaipur"], "outfit": "Suit", "fabric": "Cotton", "dept_name": "R", "band": "1000-1500",
+                      "first_m": "Jan 2026", "last_m": "Jan 2026"})
+    assert inv.city_of(" JAIPUR ") == "Jaipur" and inv.city_of("") == "Not set" and inv.city_of("-") == "Not set"
+    assert list(inv.apply_filters(d, {"city": ["Jaipur"]})["vendor"]) == ["A", "C"]
+    opts = inv.options(d, None, {"city": ["Jaipur"]})
+    assert opts["vendor"] == ["A", "C"] and opts["city"] == ["Jaipur", "Surat"]   # only that city's vendors; the city box still lists every city
