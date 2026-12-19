@@ -82,7 +82,7 @@ MASTERS_SQL = f"""WITH used AS (SELECT DISTINCT sd_ProductID p FROM {LEDGER}),
  loc AS (SELECT sd_LocationID l, sd_ProductID p, SUM(sd_Qty) q FROM {LEDGER} GROUP BY sd_LocationID, sd_ProductID HAVING SUM(sd_Qty)<>0),
  r AS (
   SELECT 'P' k, p.pdtid i, {_txt('p.pdt_name')} n, '' x FROM MstProduct p WHERE p.pdtid IN (SELECT p FROM used)
-  UNION ALL SELECT 'L', l.led_id, {_txt('l.led_name')}, {_txt('l.led_city')} FROM MstLedger l WHERE l.led_id IN (SELECT l FROM sups)
+  UNION ALL SELECT 'L', l.led_id, {_txt('l.led_name')}, {_txt('(SELECT TOP 1 c.cityname FROM Mstcity c WHERE CAST(c.cityid AS nvarchar(20)) = LTRIM(RTRIM(l.led_city)))')} FROM MstLedger l WHERE l.led_id IN (SELECT l FROM sups)
   UNION ALL SELECT 'D', d.DeptId, {_txt('d.DeptName')}, '' FROM MstDepartment d
   UNION ALL SELECT 'T', t.PatternId, {_txt('t.PatternName')}, '' FROM MstPattern t
   UNION ALL SELECT 'G', g.loc_id, {_txt('g.loc_desc')}, '' FROM TabLocationMaster g

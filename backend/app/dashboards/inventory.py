@@ -142,7 +142,7 @@ def parse_masters(blob: str) -> dict:
 def city_of(raw) -> str:
     """The vendor's city as Easy Trade holds it ('JAIPUR ' -> 'Jaipur'); 'Not set' when it is blank."""
     c = re.sub(r"\s+", " ", str(raw or "")).strip(" -.,").title()
-    return c if re.search(r"[A-Za-z]", c) else "Not set"
+    return c if re.search(r"[A-Za-z]", c) else "Not set"   # a bare number is a city id from an older read: not a name
 
 
 def clean_vendor(name: str) -> str:
