@@ -7,7 +7,7 @@ import pandas as pd
 
 from . import inventory as inv
 
-PHOTO_ROWS = 400        # photos for the first designs of the list only: Easy Trade photos are fetched 10 at a time
+PHOTO_ROWS = 400        # photos for the first designs of the list only (keeps the file a sensible size); Easy Trade photos come 10 at a time
 THUMB = (70, 88)        # photo size in the sheet (pixels)
 HEADS = ["Photo", "Design", "Vendor no.", "Colour", "Vendor", "Outfit", "Rate", "Came in (pcs)", "Sold (pcs)", "% sold", "Sold, last 30 days",
          "Pieces left", "% of stock", "Value", "No sale for (days)", "Lot age (days)", "Last lot", "How it is doing"]
@@ -27,9 +27,9 @@ def _thumb(raw: bytes | None):
         from PIL import Image
 
         im = Image.open(io.BytesIO(raw)).convert("RGB")
-        im.thumbnail((THUMB[0] * 2, THUMB[1] * 2))   # twice the size shown, so it stays sharp when zoomed
+        im.thumbnail((int(THUMB[0] * 1.5), int(THUMB[1] * 1.5)))   # a little larger than shown, so it stays sharp when zoomed
         out = io.BytesIO()
-        im.save(out, "JPEG", quality=80)
+        im.save(out, "JPEG", quality=72)
         return out.getvalue(), im.size
     except Exception:
         return None
@@ -52,6 +52,7 @@ def build_xlsx(d: pd.DataFrame, kind: str, rank: str, title: str, photo) -> byte
     ws.write(1, 0, f"{len(s):,} designs, {int(s['left'].sum()):,} pieces, Rs {float(s['value'].sum()):,.0f} at purchase rate. Value is at purchase rate. "
                    f"Photos for the first {PHOTO_ROWS} designs.", wb.add_format({"italic": True, "font_color": "#6b7488"}))
     top = 3
+    with_photo = 0
     for c, (h, w) in enumerate(zip(HEADS, WIDTHS)):
         ws.write(top, c, h, head)
         ws.set_column(c, c, w)
@@ -62,6 +63,7 @@ def build_xlsx(d: pd.DataFrame, kind: str, rank: str, title: str, photo) -> byte
         t = _thumb(photo(int(r["id"]))) if n < PHOTO_ROWS else None
         if t:
             data, (w, h) = t
+            with_photo += 1
             k = min(THUMB[0] / w, THUMB[1] / h)   # shown at half the stored size
             ws.insert_image(row, 0, "photo.jpg", {"image_data": io.BytesIO(data), "x_scale": k, "y_scale": k,
                                                  "x_offset": 2, "y_offset": 2, "object_position": 1})
@@ -82,6 +84,10 @@ def build_xlsx(d: pd.DataFrame, kind: str, rank: str, title: str, photo) -> byte
         ws.write_number(row, 15, int(r["age"]), num)
         ws.write(row, 16, inv._day(r["last_in"]) or "", txt)
         ws.write(row, 17, ", ".join(inv.TAG_WORDS[t] for t in inv.design_tags(r)) or "Slow", txt)
+    wanted = min(len(s), PHOTO_ROWS)
+    if wanted > with_photo:
+        ws.write(2, 0, f"{with_photo:,} of the first {wanted:,} designs have a photo. The rest have none in Easy Trade, or have not loaded yet: download again in a minute to get more.",
+                 wb.add_format({"italic": True, "font_color": "#b3261e"}))
     if len(s):
         ws.autofilter(top, 0, top + len(s), len(HEADS) - 1)
     ws.freeze_panes(top + 1, 2)

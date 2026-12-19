@@ -44,7 +44,7 @@ REPEAT_MIN_S30 = 10           # still selling: at least this many sold in the la
 REPEAT_MIN_TOPUP = 10
 RETURN_PCT = 20.0
 
-FILTERS = [("vendor", "vendor", "Vendor"), ("outfit", "outfit", "Outfit"), ("fabric", "fabric", "Fabric"),
+FILTERS = [("vendor", "vendor", "Vendor"), ("city", "city", "City"), ("outfit", "outfit", "Outfit"), ("fabric", "fabric", "Fabric"),
            ("dept", "dept_name", "Range"), ("band", "band", "Price band")]
 
 # Product name (Easy Trade's MstProduct, e.g. "SKD STITCHED 620419") -> the outfit people talk about. First match wins.
@@ -137,6 +137,12 @@ def parse_masters(blob: str) -> dict:
             except ValueError:
                 continue
     return {**names, "S": stock}
+
+
+def city_of(raw) -> str:
+    """The vendor's city as Easy Trade holds it ('JAIPUR ' -> 'Jaipur'); 'Not set' when it is blank."""
+    c = re.sub(r"\s+", " ", str(raw or "")).strip(" -.,").title()
+    return c if re.search(r"[A-Za-z]", c) else "Not set"
 
 
 def clean_vendor(name: str) -> str:
@@ -243,10 +249,12 @@ def parse_snapshot(snap: dict, fabrics: dict | None = None, today=None) -> dict:
 
     prods = {k: v[0] for k, v in masters["P"].items()}
     vend = {k: clean_vendor(v[0]) for k, v in masters["L"].items()}
+    cities = {k: city_of(v[1] if len(v) > 1 else "") for k, v in masters["L"].items()}
     depts = {k: v[0] for k, v in masters["D"].items()}
     d["product"] = d["prod"].astype(int).map(prods).fillna("")
     d["outfit"] = d["product"].map(outfit_of)
     d["vendor"] = d["sup"].astype(int).map(vend).fillna("Unknown vendor")
+    d["city"] = d["sup"].astype(int).map(cities).fillna("Not set")
     dn = d["dept"].astype(int).map(depts).fillna("")
     d["dept_name"] = dn.where(dn.str.contains(r"[A-Za-z]", regex=True), "Not set").str.title()
     fam = d["code"].map(split_code)
@@ -292,6 +300,7 @@ def parse_snapshot(snap: dict, fabrics: dict | None = None, today=None) -> dict:
     if not m.empty:
         m["month"] = m["ym"].map(_month_name)
         m["vendor"] = m["sup"].astype(int).map(vend).fillna("Unknown vendor")
+        m["city"] = m["sup"].astype(int).map(cities).fillna("Not set")
         m["outfit"] = m["prod"].astype(int).map(prods).fillna("").map(outfit_of)
         mn = m["dept"].astype(int).map(depts).fillna("")
         m["dept_name"] = mn.where(mn.str.contains(r"[A-Za-z]", regex=True), "Not set").str.title()
@@ -572,7 +581,7 @@ def _months_view(m: pd.DataFrame, f: dict) -> tuple[dict, dict, bool]:
     so those two filters do not narrow it (said under the chart)."""
     if m is None or m.empty:
         return _chart([], {}), _chart([], {}), False
-    for key, col in (("vendor", "vendor"), ("outfit", "outfit"), ("dept", "dept_name"), ("month", "month")):
+    for key, col in (("vendor", "vendor"), ("city", "city"), ("outfit", "outfit"), ("dept", "dept_name"), ("month", "month")):
         want = [v for v in (f or {}).get(key, []) if v]
         if want:
             m = m[m[col].isin(want)]
@@ -593,7 +602,7 @@ def month_report(m: pd.DataFrame, f: dict) -> dict | None:
     months = [v for v in (f or {}).get("month", []) if v]
     if not months or m is None or m.empty:
         return None
-    for key, col in (("vendor", "vendor"), ("outfit", "outfit"), ("dept", "dept_name")):
+    for key, col in (("vendor", "vendor"), ("city", "city"), ("outfit", "outfit"), ("dept", "dept_name")):
         want = [v for v in (f or {}).get(key, []) if v]
         if want:
             m = m[m[col].isin(want)]

@@ -379,18 +379,18 @@ def _inventory_data() -> tuple[dict, Dataset]:
     return hit[1], ds
 
 
-def _inv_filters(vendor, outfit, fabric, dept, band, month=None) -> dict:
-    return {"vendor": _clean(vendor), "outfit": _clean(outfit), "fabric": _clean(fabric), "dept": _clean(dept), "band": _clean(band),
+def _inv_filters(vendor, outfit, fabric, dept, band, month=None, city=None) -> dict:
+    return {"vendor": _clean(vendor), "city": _clean(city), "outfit": _clean(outfit), "fabric": _clean(fabric), "dept": _clean(dept), "band": _clean(band),
             "month": _clean(month)}
 
 
 @app.get("/api/inventory", dependencies=[Depends(require_auth)])
-def inventory(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [],
+def inventory(vendor: Multi = [], city: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [],
               idle: str = "", since: str = "", until: str = "", month: Multi = []):
     """Merchandise inventory report from Easy Trade: live stock (operations) and what to repeat / what is stuck
     (management). idle = days without a sale for the stuck list; since / until = last arrival between these dates."""
     data, ds = _inventory_data()
-    f = _inv_filters(vendor, outfit, fabric, dept, band, month)
+    f = _inv_filters(vendor, outfit, fabric, dept, band, month, city)
     so = inv.stuck_options(idle, since, until)
     params = [f, {k: so[k] for k in ("idle", "from", "to")}]
     body = _memo("inventory", (ds,), params, lambda: inv.inventory_dashboard(data, f, so, _photo_url))
@@ -398,11 +398,11 @@ def inventory(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: 
 
 
 @app.get("/api/inventory/report.pdf", dependencies=[Depends(require_auth)])
-def inventory_report(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [],
+def inventory_report(vendor: Multi = [], city: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [],
                      idle: str = "", since: str = "", until: str = "", month: Multi = []):
     """The inventory report as a PDF for the chosen filters (what to buy, what to skip)."""
     data, ds = _inventory_data()
-    f = _inv_filters(vendor, outfit, fabric, dept, band, month)
+    f = _inv_filters(vendor, outfit, fabric, dept, band, month, city)
     so = inv.stuck_options(idle, since, until)
     feed = get_feed()
     feed.photos.prefetch(inv_pdf.report_photo_ids(data, f, so), limit_seconds=60)
@@ -422,10 +422,10 @@ def inventory_report(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [],
 
 
 @app.get("/api/inventory/shops", dependencies=[Depends(require_auth)])
-def inventory_shops(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [], month: Multi = []):
+def inventory_shops(vendor: Multi = [], city: Multi = [], outfit: Multi = [], fabric: Multi = [], dept: Multi = [], band: Multi = [], month: Multi = []):
     """The shops that bought the most of the filtered designs this year (read from Easy Trade on its own, so the page opens without waiting)."""
     data, ds = _inventory_data()
-    f = _inv_filters(vendor, outfit, fabric, dept, band, month)
+    f = _inv_filters(vendor, outfit, fabric, dept, band, month, city)
     d = inv.apply_filters(data["designs"], f)
     sups = sorted({int(x) for x in d["sup"].unique()}) if f["vendor"] else []
     rows = get_feed().top_shops(sups) if (sups or not f["vendor"]) and len(d) else None
@@ -433,23 +433,23 @@ def inventory_shops(vendor: Multi = [], outfit: Multi = [], fabric: Multi = [], 
 
 
 @app.get("/api/inventory/designs", dependencies=[Depends(require_auth)])
-def inventory_designs(kind: str = "biggest", rank: str = "pieces", table: int = 1, vendor: Multi = [], outfit: Multi = [], fabric: Multi = [],
+def inventory_designs(kind: str = "biggest", rank: str = "pieces", table: int = 1, vendor: Multi = [], city: Multi = [], outfit: Multi = [], fabric: Multi = [],
                       dept: Multi = [], band: Multi = [], month: Multi = []):
     """The Biggest stock / Stuck stock list, loaded when it is opened: for "stuck" the photo cards (ranked by pieces or by the
     least sold), and every other design as a row (table=1, only asked for one vendor)."""
     data, ds = _inventory_data()
-    f = _inv_filters(vendor, outfit, fabric, dept, band, month)
+    f = _inv_filters(vendor, outfit, fabric, dept, band, month, city)
     kind = "stuck" if kind == "stuck" else "biggest"
     return _envelope({"kind": kind, "rank": "sold" if rank == "sold" else "pieces",
                       **inv.design_list(inv.apply_filters(data["designs"], f), kind, "sold" if rank == "sold" else "pieces", _photo_url, bool(table))}, ds)
 
 
 @app.get("/api/inventory/designs.xlsx", dependencies=[Depends(require_auth)])
-def inventory_designs_xlsx(kind: str = "biggest", rank: str = "pieces", vendor: Multi = [], outfit: Multi = [], fabric: Multi = [],
+def inventory_designs_xlsx(kind: str = "biggest", rank: str = "pieces", vendor: Multi = [], city: Multi = [], outfit: Multi = [], fabric: Multi = [],
                            dept: Multi = [], band: Multi = [], month: Multi = []):
     """One of the design lists (Biggest stock / Stuck stock) as an Excel file with a tiny photo on each row."""
     data, ds = _inventory_data()
-    f = _inv_filters(vendor, outfit, fabric, dept, band, month)
+    f = _inv_filters(vendor, outfit, fabric, dept, band, month, city)
     kind = "stuck" if kind == "stuck" else "biggest"
     rank = "sold" if rank == "sold" else "pieces"
     d = inv.apply_filters(data["designs"], f)
