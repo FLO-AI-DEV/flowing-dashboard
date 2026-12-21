@@ -412,8 +412,8 @@ def inventory_report(vendor: Multi = [], city: Multi = [], outfit: Multi = [], f
         return p[0] if found and p else None
 
     d = inv.apply_filters(data["designs"], f)
-    sups = sorted({int(x) for x in d["sup"].unique()}) if f["vendor"] else []
-    shops = feed.top_shops(sups) if (sups or not f["vendor"]) and len(d) else None
+    sups = sorted({int(x) for x in d["sup"].unique()}) if (f["vendor"] or f["city"]) else []
+    shops = feed.top_shops(sups) if (sups or not (f["vendor"] or f["city"])) and len(d) else None
     read_at = datetime_from_ts(ds.fetched_at)
     pdf = inv_pdf.build_pdf(data, f, so, photo, shops, read_at)
     name = re.sub(r"[^A-Za-z0-9]+", "_", inv_pdf.scope_name(f)).strip("_")[:60] or "All_vendors"
@@ -427,8 +427,8 @@ def inventory_shops(vendor: Multi = [], city: Multi = [], outfit: Multi = [], fa
     data, ds = _inventory_data()
     f = _inv_filters(vendor, outfit, fabric, dept, band, month, city)
     d = inv.apply_filters(data["designs"], f)
-    sups = sorted({int(x) for x in d["sup"].unique()}) if f["vendor"] else []
-    rows = get_feed().top_shops(sups) if (sups or not f["vendor"]) and len(d) else None
+    sups = sorted({int(x) for x in d["sup"].unique()}) if (f["vendor"] or f["city"]) else []
+    rows = get_feed().top_shops(sups) if (sups or not (f["vendor"] or f["city"])) and len(d) else None
     return _envelope({"shops": inv.shops_table(rows)}, ds)
 
 

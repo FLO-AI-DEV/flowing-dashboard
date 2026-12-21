@@ -140,14 +140,9 @@ def parse_masters(blob: str) -> dict:
 
 
 def vendor_city(name: str, city_id: str, city_names: dict) -> str:
-    """The vendor's city: Easy Trade's city name for its city id, else the town in brackets in its name
-    ('YUFTA LLP (JAIPUR)-MSME-031' -> 'Jaipur'), else 'Not set'."""
-    got = city_of(city_names.get(str(city_id).strip(), ""))
-    if got != "Not set":
-        return got
-    m = re.findall(r"\(([^()]*[A-Za-z][^()]*)\)", str(name or ""))
-    m = [x for x in m if not re.fullmatch(r"\s*(MSME|NM|NA|NON MSME)\s*", x, flags=re.I)]
-    return city_of(m[0]) if m else city_of(city_id)
+    """The vendor's city, from Easy Trade's city column only (its city id looked up in the city table); 'Not set' when the
+    column is blank or the name is not known. The vendor's name is never used."""
+    return city_of(city_names.get(str(city_id).strip(), ""))
 
 
 def city_of(raw) -> str:

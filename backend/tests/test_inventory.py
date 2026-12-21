@@ -648,7 +648,7 @@ def test_city_comes_from_easy_trade_or_the_vendor_name_and_never_stops_the_stock
 
     names = {"371": "Jaipur"}
     assert vendor_city("FLO (JAIPUR)", "371", names) == "Jaipur"
-    assert vendor_city("PSYNA TEX (SURAT)-MSME-012", "999", names) == "Surat"          # unknown id: the town in the name
+    assert vendor_city("PSYNA TEX (SURAT)-MSME-012", "999", names) == "Not set"        # the city column only, never the vendor's name
     assert vendor_city("NAVYA (MSME) TEXTILES", "", {}) == "Not set"
     client = FakeClient()
     client.no_cities = True                                                            # the city table refused
