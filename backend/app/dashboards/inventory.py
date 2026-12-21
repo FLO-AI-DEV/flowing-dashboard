@@ -139,6 +139,17 @@ def parse_masters(blob: str) -> dict:
     return {**names, "S": stock}
 
 
+def vendor_city(name: str, city_id: str, city_names: dict) -> str:
+    """The vendor's city: Easy Trade's city name for its city id, else the town in brackets in its name
+    ('YUFTA LLP (JAIPUR)-MSME-031' -> 'Jaipur'), else 'Not set'."""
+    got = city_of(city_names.get(str(city_id).strip(), ""))
+    if got != "Not set":
+        return got
+    m = re.findall(r"\(([^()]*[A-Za-z][^()]*)\)", str(name or ""))
+    m = [x for x in m if not re.fullmatch(r"\s*(MSME|NM|NA|NON MSME)\s*", x, flags=re.I)]
+    return city_of(m[0]) if m else city_of(city_id)
+
+
 def city_of(raw) -> str:
     """The vendor's city as Easy Trade holds it ('JAIPUR ' -> 'Jaipur'); 'Not set' when it is blank."""
     c = re.sub(r"\s+", " ", str(raw or "")).strip(" -.,").title()
@@ -249,7 +260,12 @@ def parse_snapshot(snap: dict, fabrics: dict | None = None, today=None) -> dict:
 
     prods = {k: v[0] for k, v in masters["P"].items()}
     vend = {k: clean_vendor(v[0]) for k, v in masters["L"].items()}
-    cities = {k: city_of(v[1] if len(v) > 1 else "") for k, v in masters["L"].items()}
+    city_names = {}
+    for line in str(snap.get("cities") or "").split("\n"):
+        cid, _, cname = line.partition("~")
+        if cid.strip() and cname.strip():
+            city_names[cid.strip()] = cname
+    cities = {k: vendor_city(v[0], v[1] if len(v) > 1 else "", city_names) for k, v in masters["L"].items()}
     depts = {k: v[0] for k, v in masters["D"].items()}
     d["product"] = d["prod"].astype(int).map(prods).fillna("")
     d["outfit"] = d["product"].map(outfit_of)

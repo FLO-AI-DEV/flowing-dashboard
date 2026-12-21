@@ -215,6 +215,10 @@ class FakeClient:
             return [{"shop": "X", "pcs": 1}]
         if "MstProduct" in sql:
             return [{"blob": snap["masters"]}]
+        if "Mstcity" in sql:
+            if getattr(self, "no_cities", False):
+                raise EasyTradeError("Table Mstcity is not allowed.")
+            return [{"blob": "371~Jaipur\n"}]
         if "CONVERT(char(6)" in sql:
             return [{"blob": snap["months"]}]
         part = int(sql.split("% 4 = ")[1].split(" ")[0])
@@ -233,8 +237,8 @@ def test_feed_reads_once_and_shares_through_redis(configured):
     a = InventoryFeed(shared=SharedCache("https://u.example", "t", session=fake), client_factory=lambda: client, snapshot_file="")
     snap = a.get()
     a.shared.flush()
-    assert snap.raw and snap.error is None and client.queries == 6
-    assert a.get() is snap and client.queries == 6           # fresh: no second read
+    assert snap.raw and snap.error is None and client.queries == 7   # 6 stock queries + city names (once a day)
+    assert a.get() is snap and client.queries == 7           # fresh: no second read
 
     other = FakeClient()
     b = InventoryFeed(shared=SharedCache("https://u.example", "t", session=fake), client_factory=lambda: other, snapshot_file="")
@@ -637,3 +641,30 @@ def test_city_filter_narrows_the_vendor_list():
     assert list(inv.apply_filters(d, {"city": ["Jaipur"]})["vendor"]) == ["A", "C"]
     opts = inv.options(d, None, {"city": ["Jaipur"]})
     assert opts["vendor"] == ["A", "C"] and opts["city"] == ["Jaipur", "Surat"]   # only that city's vendors; the city box still lists every city
+
+
+def test_city_comes_from_easy_trade_or_the_vendor_name_and_never_stops_the_stock_read(configured):
+    from app.dashboards.inventory import vendor_city
+
+    names = {"371": "Jaipur"}
+    assert vendor_city("FLO (JAIPUR)", "371", names) == "Jaipur"
+    assert vendor_city("PSYNA TEX (SURAT)-MSME-012", "999", names) == "Surat"          # unknown id: the town in the name
+    assert vendor_city("NAVYA (MSME) TEXTILES", "", {}) == "Not set"
+    client = FakeClient()
+    client.no_cities = True                                                            # the city table refused
+    feed = InventoryFeed(shared=None, client_factory=lambda: client, snapshot_file="")
+    raw = feed.fetch()
+    assert any(raw["designs"]) and raw["cities"] == ""                                 # the stock still came in
+
+
+def test_a_failed_read_makes_every_server_wait_before_trying_again(configured):
+    fake = FakeUpstash()
+    bad = FakeClient(fail=True)
+    a = InventoryFeed(shared=SharedCache("https://u.example", "t", session=fake), client_factory=lambda: bad, snapshot_file="")
+    a.get()
+    tried = bad.queries
+    assert tried > 0
+    good = FakeClient()
+    b = InventoryFeed(shared=SharedCache("https://u.example", "t", session=fake), client_factory=lambda: good, snapshot_file="")
+    b.get()
+    assert good.queries == 0          # another server does not read Easy Trade again straight away

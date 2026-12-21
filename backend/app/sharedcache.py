@@ -100,6 +100,13 @@ class SharedCache:
             log.warning("shared cache claim failed: %s", type(e).__name__)
             return True
 
+    def hold(self, key, seconds: int):
+        """Keeps a claim taken for `seconds` from now (after a failed Easy Trade read: no server retries before then)."""
+        try:
+            self._cmd("SET", _name(("claim", key)), "1", "EX", int(seconds))
+        except Exception as e:  # noqa: BLE001
+            log.warning("shared cache hold failed: %s", type(e).__name__)
+
     def flush(self, timeout: float = 30.0):
         """Waits for the writes still under way (the warm-up call does, so Vercel does not pause the server mid-write)."""
         with self._lock:

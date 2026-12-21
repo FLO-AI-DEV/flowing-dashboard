@@ -82,7 +82,7 @@ MASTERS_SQL = f"""WITH used AS (SELECT DISTINCT sd_ProductID p FROM {LEDGER}),
  loc AS (SELECT sd_LocationID l, sd_ProductID p, SUM(sd_Qty) q FROM {LEDGER} GROUP BY sd_LocationID, sd_ProductID HAVING SUM(sd_Qty)<>0),
  r AS (
   SELECT 'P' k, p.pdtid i, {_txt('p.pdt_name')} n, '' x FROM MstProduct p WHERE p.pdtid IN (SELECT p FROM used)
-  UNION ALL SELECT 'L', l.led_id, {_txt('l.led_name')}, {_txt('(SELECT TOP 1 c.cityname FROM Mstcity c WHERE CAST(c.cityid AS nvarchar(20)) = LTRIM(RTRIM(l.led_city)))')} FROM MstLedger l WHERE l.led_id IN (SELECT l FROM sups)
+  UNION ALL SELECT 'L', l.led_id, {_txt('l.led_name')}, {_txt('l.led_city')} FROM MstLedger l WHERE l.led_id IN (SELECT l FROM sups)
   UNION ALL SELECT 'D', d.DeptId, {_txt('d.DeptName')}, '' FROM MstDepartment d
   UNION ALL SELECT 'T', t.PatternId, {_txt('t.PatternName')}, '' FROM MstPattern t
   UNION ALL SELECT 'G', g.loc_id, {_txt('g.loc_desc')}, '' FROM TabLocationMaster g
@@ -102,3 +102,9 @@ def shops_sql(supplier_ids: list[int]) -> str:
  FROM {LEDGER} s JOIN TabDesignMast m ON m.ID=s.sd_DesignID JOIN MstLedger l ON l.led_id=s.sd_LedgerID
  WHERE s.sd_VType IN ('SL','SR'){extra}
  GROUP BY l.led_name HAVING SUM(CASE WHEN s.sd_VType='SL' THEN -s.sd_Qty ELSE 0 END)>0 ORDER BY pcs DESC"""
+
+
+# City names (the ledger keeps only a city id). Asked on its own, at most once a day, and never needed: if it fails the
+# stock read still goes through and the city comes from the vendor's name, e.g. "YUFTA LLP (JAIPUR)".
+CITIES_SQL = f"""SELECT (SELECT CONCAT(c.cityid,'~',{_txt('c.cityname')},CHAR(10)) FROM Mstcity c
+ FOR XML PATH(''), TYPE).value('.','nvarchar(max)') AS blob"""
