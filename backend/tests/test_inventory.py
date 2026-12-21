@@ -10,7 +10,7 @@ import pytest
 from app.dashboards import inventory as inv
 from app.dashboards import inventory_pdf as ip
 from app.dashboards import inventory_sql as isql
-from app.inventory_feed import SNAP_KEY, InventoryFeed
+from app.inventory_feed import FORMAT, SNAP_KEY, InventoryFeed
 from app.sharedcache import SharedCache
 from app.sources.easytrade import EasyTradeError, EasyTradeMCP
 
@@ -282,13 +282,26 @@ def test_new_server_serves_the_older_redis_copy_when_easy_trade_is_down(configur
 def test_new_server_does_not_wait_for_easy_trade_when_redis_has_a_copy(configured):
     fake = FakeUpstash()
     shared = SharedCache("https://u.example", "t", session=fake)
-    shared.put(SNAP_KEY, time.time() - 600, snapshot(), keep=3 * 24 * 3600)              # 10 min old: still fresh
+    shared.put(SNAP_KEY, time.time() - 600, snapshot() | {"format": FORMAT}, keep=3 * 24 * 3600)              # 10 min old: still fresh
     shared.flush()
     client = FakeClient()
     feed = InventoryFeed(shared=SharedCache("https://u.example", "t", session=fake), client_factory=lambda: client,
                          snapshot_file="")
     snap = feed.get()
     assert snap.raw is not None and not snap.stale and client.queries == 0
+
+
+    # a copy made by older code (no format mark) is served at once but Easy Trade is read again behind it
+    fake2 = FakeUpstash()
+    sh2 = SharedCache("https://u.example", "t", session=fake2)
+    sh2.put(SNAP_KEY, time.time() - 600, snapshot(), keep=3 * 24 * 3600)
+    sh2.flush()
+    c2 = FakeClient()
+    f2 = InventoryFeed(shared=SharedCache("https://u.example", "t", session=fake2), client_factory=lambda: c2, snapshot_file="")
+    first = f2.get()
+    assert first.raw is not None and first.raw.get("format") != FORMAT   # shown straight away
+    f2._bg.join(30)
+    assert c2.queries > 0 and f2.get().raw.get("format") == FORMAT       # then read again, now with the current format
 
 
 def test_feed_without_settings_uses_a_saved_file(tmp_path, monkeypatch):

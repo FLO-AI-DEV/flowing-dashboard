@@ -29,6 +29,13 @@ from .sources.easytrade import EasyTradeError, EasyTradeMCP
 log = logging.getLogger(__name__)
 
 SNAP_KEY = ("etrade-inventory", 1)
+# Bump when a stock read starts to carry something new (e.g. the vendor's city). A copy made by older code, in memory or in
+# Redis, is then served only until Easy Trade has been read again (which happens at once), never kept as "fresh".
+FORMAT = 2
+
+
+def _current(raw) -> bool:
+    return isinstance(raw, dict) and raw.get("format") == FORMAT
 PHOTO_SIZE = "medium"
 PHOTO_KEEP = 60 * 24 * 3600
 NO_PHOTO_KEEP = 24 * 3600
@@ -102,20 +109,20 @@ class InventoryFeed:
                 self._snap = snap
             return self._snap
 
-    def _from_shared(self, newer_than: float) -> Snapshot | None:
+    def _from_shared(self, newer_than: float, any_format: bool = False) -> Snapshot | None:
         if self.shared is None:
             return None
         got = self.shared.get(SNAP_KEY)
         if not got:
             return None
         t, raw = got
-        if not isinstance(raw, dict) or t <= newer_than:
+        if not isinstance(raw, dict) or t <= newer_than or not (any_format or _current(raw)):
             return None
         return self._adopt(raw, t, "easytrade")
 
     def _older_shared(self, why: str) -> Snapshot | None:
         """Nothing in memory and Easy Trade can't be read now: serve the last copy in Redis (kept 3 days), marked old."""
-        got = self._from_shared(newer_than=0)
+        got = self._from_shared(newer_than=0, any_format=True)
         if got is not None:
             with self._state:
                 got.stale, got.error = True, why
@@ -141,7 +148,7 @@ class InventoryFeed:
         with ThreadPoolExecutor(max_workers=len(clients)) as ex:
             got = list(ex.map(run, enumerate(sqls)))
         designs = [""] * isql.DESIGN_PARTS
-        raw = {"designs": designs, "months": "", "masters": ""}
+        raw = {"designs": designs, "months": "", "masters": "", "format": FORMAT}
         for kind, part, blob in got:
             if kind == "d":
                 designs[part] = blob
@@ -159,7 +166,7 @@ class InventoryFeed:
         with self._lock:
             have = self._snap
             fresh_after = time.time() - self.interval()
-            if have and have.raw is not None and (have.fetched_at or 0) >= fresh_after and not have.error:
+            if have and have.raw is not None and (have.fetched_at or 0) >= fresh_after and not have.error and _current(have.raw):
                 return have
             got = self._from_shared(newer_than=max(fresh_after, (have.fetched_at or 0) if have else 0))
             if got is not None:
@@ -217,9 +224,9 @@ class InventoryFeed:
         if (have is None or have.raw is None) and not wait and self.configured:
             # A server that just started: show the last copy in Redis at once (no ~10 s Easy Trade wait for the
             # first visitor), and read Easy Trade behind it when that copy is due.
-            got = self._from_shared(newer_than=0)
+            got = self._from_shared(newer_than=0, any_format=True)
             if got is not None:
-                if time.time() - (got.fetched_at or 0) > self.interval():
+                if time.time() - (got.fetched_at or 0) > self.interval() or not _current(got.raw):
                     with self._state:
                         got.stale = True
                     self._refresh_bg()
@@ -228,6 +235,8 @@ class InventoryFeed:
             got = self._refresh()             # waits; after a failure _refresh answers at once until the back-off ends
             return got or Snapshot(None, None, "", error="Easy Trade could not be read.")
         age = time.time() - (have.fetched_at or 0)
+        if not _current(have.raw):
+            age = float("inf")                # made by older code: read Easy Trade again (this copy is served meanwhile)
         if age > self.interval() or have.error:
             if wait:
                 return self._refresh() or have
