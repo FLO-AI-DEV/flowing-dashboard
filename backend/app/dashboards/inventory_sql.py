@@ -105,6 +105,6 @@ def shops_sql(supplier_ids: list[int]) -> str:
 
 
 # City names (the ledger keeps only a city id). Asked on its own, at most once a day, and never needed: if it fails the
-# stock read still goes through and the city comes from the vendor's name, e.g. "YUFTA LLP (JAIPUR)".
+# stock read still goes through (the city then shows as "Not set" until the next successful ask).
 CITIES_SQL = f"""SELECT (SELECT CONCAT(c.cityid,'~',{_txt('c.cityname')},CHAR(10)) FROM Mstcity c
  FOR XML PATH(''), TYPE).value('.','nvarchar(max)') AS blob"""
