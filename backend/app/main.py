@@ -1041,11 +1041,11 @@ def _build_defaults():
             build()
         except Exception:  # noqa: BLE001 - warming up is best effort
             pass
-    builds = (home, purchase, vendor_orders, po_tracker, bills_no_po, sales_returns, enquiries, po_overview,
-              _inventory_default)
+    builds = (home, purchase, vendor_orders, po_tracker, bills_no_po, sales_returns, enquiries, po_overview)
     with ThreadPoolExecutor(max_workers=len(builds)) as ex:
         list(ex.map(run, builds))
-    for build in (team, orders, clients):      # same orders data as home: quick once home has read it
+    # After purchase: the stock is parsed with its fabric names once, not once without and again with them.
+    for build in (_inventory_default, team, orders, clients):      # orders data as home: quick once home has read it
         run(build)
 
 

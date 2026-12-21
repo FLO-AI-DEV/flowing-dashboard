@@ -31,7 +31,9 @@ log = logging.getLogger(__name__)
 SNAP_KEY = ("etrade-inventory", 1)
 # Bump when a stock read starts to carry something new (e.g. the vendor's city). A copy made by older code, in memory or in
 # Redis, is then served only until Easy Trade has been read again (which happens at once), never kept as "fresh".
-FORMAT = 2
+FORMAT = 3
+FAIL_WAIT = 600         # after a failed read, wait this long (all servers) before trying again
+CITY_KEEP = 24 * 3600   # city names change rarely: asked once a day (the tunnel counts every request)
 
 
 def _current(raw) -> bool:
@@ -158,7 +160,23 @@ class InventoryFeed:
                 raw["masters"] = blob
         if not any(designs):
             raise EasyTradeError("Easy Trade sent no stock rows.")
+        raw["cities"] = self._cities(clients[0])
         return raw
+
+    def _cities(self, client) -> str:
+        """City names by id, kept a day. Never fails the stock read: on any trouble the last list (or none) is used."""
+        when, blob = getattr(self, "_city_cache", (0.0, ""))
+        if blob and time.time() - when < CITY_KEEP:
+            return blob
+        try:
+            rows = client.query(isql.CITIES_SQL)
+            got = (rows[0].get("blob") if rows else "") or ""
+            if got:
+                self._city_cache = (time.time(), got)
+                return got
+        except Exception as e:  # noqa: BLE001 - the city is a nice-to-have
+            log.warning("city names not read: %s", e)
+        return blob
 
     def _refresh(self) -> Snapshot | None:
         """Brings the snapshot up to date: a newer shared copy if there is one, else one read of Easy Trade
@@ -193,7 +211,9 @@ class InventoryFeed:
             except Exception as e:  # noqa: BLE001 - keep serving the last good copy
                 msg = str(e) if isinstance(e, EasyTradeError) else f"Easy Trade read failed ({type(e).__name__})."
                 log.warning("inventory refresh failed: %s", msg)
-                self._next_try = time.time() + 300    # never hammer the tunnel (it has a monthly limit)
+                self._next_try = time.time() + FAIL_WAIT    # never hammer the tunnel (it has a monthly limit)
+                if self.shared is not None:
+                    self.shared.hold(SNAP_KEY, FAIL_WAIT)       # ... nor let every other server try again at once
                 with self._state:
                     if self._snap is not None and self._snap.raw is not None:
                         self._snap.error, self._snap.stale = msg, True
