@@ -304,6 +304,117 @@ def parse_payments(grid, tab: str = TAB, today=None) -> dict:
     return {"orders": d.reset_index(drop=True), "issues": issues, "bulk": sorted(bulk, key=lambda k: -seen[k])}
 
 
+# ------------------------------------------------------------------------------- the new CRM sheet (Dec 2026)
+# The team moved from one form log ("Form responses 1": a row per order with the follow-up notes in columns) to PO_Master (a
+# row per open order) and Call_Log (a row per call). crm_grid() lays them out like the old log, so every rule below keeps working.
+CALL_TEXT = {"PAYMENTRECEIVED": "payment done", "CALLDONE": "call connected", "WHATSAPPSENT": "msg drop",
+             "NOTANSWERED": "call not received"}     # "Call Done" must never read as "done" = paid
+SAME_CALL_MIN = 10        # the same action + remark on the same order within this many minutes is one call (double click)
+MIN_NOTE_COLS = 10
+
+
+def _col(header, *names) -> int:
+    want = {norm_key(n) for n in names}
+    return next((i for i, h in enumerate(header or []) if norm_key(str(h)) in want), -1)
+
+
+def _cell(row, i) -> str:
+    return str(row[i]).strip() if 0 <= i < len(row) and row[i] is not None else ""
+
+
+def _call_time(v):
+    """'21/12/2026 11:40:57' (day-first) or '2026-12-21 11:49:31' (the sheet writes both) -> Timestamp or NaT."""
+    s = str(v or "").strip()
+    if re.match(r"\d{4}-\d{2}-\d{2}", s):
+        return pd.to_datetime(s, errors="coerce")
+    return pd.to_datetime(s, format="%d/%m/%Y %H:%M:%S", errors="coerce")
+
+
+def _sheet_day(v):
+    """A date cell as the sheet shows it: '2026-12-21' (ISO) or '19/12/2026' (day first). Never month-first."""
+    s = str(v or "").strip()[:10]
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return pd.to_datetime(s, format="%Y-%m-%d", errors="coerce")
+    return pd.to_datetime(s, format="%d/%m/%Y", errors="coerce")
+
+
+def _stamped(text: str, ts) -> str:
+    return f"{text}   —  {ts:%d/%m/%Y %I:%M:%S %p}"
+
+
+def _old_notes(grid) -> dict:
+    """The old form log -> {SO key: [note cells]}: calls made before the CRM team moved to Call_Log."""
+    if not grid:
+        return {}
+    lay = locate(grid, PAY_COLS, tab="old log")
+    c = lay.columns
+    first = c.get("owner", c.get("status", c["so"]) + 1) + 1
+    last = c.get("owner2", first + 10)
+    out: dict = {}
+    for raw in grid[lay.header_row + 1:]:
+        so = _cell(raw, c["so"]).upper().replace(" ", "")
+        if so:
+            out[so] = [str(x) for x in raw[first:last] if str(x or "").strip()]      # a re-entered SO: the latest row wins
+    return out
+
+
+def crm_grid(po_master, call_log, old_log=None) -> list:
+    """PO_Master + Call_Log (+ the old form log, for calls before Call_Log began) -> a grid shaped like the old log."""
+    if not po_master:
+        return []
+    h = po_master[0]
+    i = {k: _col(h, *v) for k, v in {
+        "date": ("PO Date",), "so": ("SO No",), "party": ("Party Name",), "contact": ("Contact No",),
+        "sp": ("Sales Person",), "amount": ("PO Amount",), "owner": ("Assigned To",), "status": ("Status",),
+        "recv": ("Received Amount",), "paid_on": ("Payment Date",)}.items()}
+    # calls, newest last; the same call entered twice within a few minutes counts once
+    calls: dict = {}
+    if call_log:
+        ch = call_log[0]
+        ct, cs, ca, cr = _col(ch, "Timestamp"), _col(ch, "SO No"), _col(ch, "Action"), _col(ch, "Remarks")
+        parsed = []
+        for r in call_log[1:]:
+            ts, so = _call_time(_cell(r, ct)), _cell(r, cs).upper().replace(" ", "")
+            if so and pd.notna(ts):
+                parsed.append((ts, so, _cell(r, ca), _cell(r, cr)))
+        last_seen: dict = {}
+        for ts, so, action, remark in sorted(parsed, key=lambda x: x[0]):
+            remark = _STAMP.sub("", remark).strip(" —–-")          # a note carried over from the old log: its own stamp goes
+            if norm_key(remark) == "DONE" and norm_key(action) != "PAYMENTRECEIVED":
+                remark = ""                                          # "Call Done / done" says nothing about payment
+            text = " ".join(x for x in (CALL_TEXT.get(norm_key(action), action.lower()), remark) if x)
+            key = (so, norm_key(text))
+            if key in last_seen and ts - last_seen[key] < pd.Timedelta(minutes=SAME_CALL_MIN):
+                continue
+            last_seen[key] = ts
+            calls.setdefault(so, []).append(_stamped(text, ts))
+    old = _old_notes(old_log) if old_log else {}
+    rows, widest = [], MIN_NOTE_COLS
+    for r in po_master[1:]:
+        so = _cell(r, i["so"]).upper().replace(" ", "").rstrip(".")
+        if not so:
+            continue
+        day = _sheet_day(_cell(r, i["date"]))
+        created = f"{day:%d/%m/%Y}" if pd.notna(day) else _cell(r, i["date"])
+        status = _cell(r, i["status"]).upper()
+        received = "RECEIVED" in status or "RECIEVED" in status
+        notes = old.get(so, []) + calls.get(so, [])
+        paid_on = _sheet_day(_cell(r, i["paid_on"]))
+        if received and pd.notna(paid_on) and not any(says_paid(parse_note(n)[0]) for n in notes if parse_note(n)):
+            # noon, plus one second per order: many orders paid on one day must not look like one pasted note
+            notes.append(_stamped("payment done", paid_on.normalize() + pd.Timedelta(hours=12, seconds=len(rows) % 3600)))
+        contact = _cell(r, i["contact"])
+        contact = "" if re.search(r"E\+\d", contact, re.I) else contact       # Sheets turned long numbers into 9.83E+19
+        recv = _amount(_cell(r, i["recv"]))
+        rows.append([created, _cell(r, i["party"]), so, contact, _cell(r, i["amount"]), _cell(r, i["sp"]), "YES",
+                     "RECIEVED" if received else "CANCEL" if "CANCEL" in status else "", _cell(r, i["owner"]), notes,
+                     str(recv) if recv > 0 and not received else ""])
+        widest = max(widest, len(notes))
+    head = (["Timestamp", "PARTY NAME", "SO NO", "CONTACT NO", "AMOUNT", "SALES PERSON", "PO SEND", "PAYMENT STATUS", "ASSIGNED TO"]
+            + [f"FOLLOW UP -{n}" for n in range(1, widest + 1)] + ["Column 20", "PART PAYMENT RECEIVED"])
+    return [head] + [r[:9] + r[9] + [""] * (widest - len(r[9])) + [""] + [r[10]] for r in rows]
+
+
 # ----------------------------------------------------------------------------------------------- pages
 def _lakh(x: float) -> str:
     return f"₹{x / 1e5:.1f} L" if x >= 1e5 else f"₹{x:,.0f}"

@@ -279,3 +279,51 @@ def test_not_received_in_a_note_does_not_mean_paid():
     assert not pm.says_paid("csll not received")
     assert not pm.says_paid("payment not done yet")
     assert pm.says_paid("payment done") and pm.says_paid("PAID") and pm.says_paid("amount received")
+
+
+# ------------------------------------------------------------------------------ the new CRM sheet: PO_Master + Call_Log
+PM_HEAD = ["PO Date", "SO No", "Party Name", "Contact No", "Sales Person", "PO Amount", "Assigned To", "Status", "Received Amount",
+           "Credit Amount", "Pending Amount", "Payment Date"]
+CL_HEAD = ["Timestamp", "Call Date", "CRM Member", "SO No", "Party Name", "Action", "Remarks"]
+
+
+def crm(master, calls, old=None):
+    grid = pm.crm_grid([PM_HEAD, *master], [CL_HEAD, *calls], old)
+    return pm.parse_payments(grid, tab="PO_Master", today=TODAY)["orders"].set_index("so")
+
+
+def test_crm_sheet_pending_received_and_calls():
+    o = crm(
+        [["2026-11-15", "FWSO-1/2627", "Alpha", "9.83106E+19", "LUV", "₹50,000", "KIRAN", "Pending", "₹0", "", "₹50,000", ""],
+         ["2026-11-10", "FWSO-2/2627", "Beta", "9000000001", "PIYUSH", "₹20,000", "NIKHIL", "Received", "₹20,000", "", "₹0", "2026-11-12"],
+         ["2026-11-18", "FWSO-3/2627", "Gamma", "9000000002", "SAMEER", "₹9,000", "KIRAN", "Pending", "₹3,000", "", "₹6,000", ""]],
+        [["18/11/2026 11:00:00", "18/11/2026", "KIRAN", "FWSO-1/2627", "Alpha", "Not Answered", "call not received "],
+         ["2026-11-19 10:00:00", "2026-11-19", "KIRAN", "FWSO-1/2627", "Alpha", "Call Done", "done "],
+         ["19/11/2026 10:03:00", "19/11/2026", "KIRAN", "FWSO-1/2627", "Alpha", "Call Done", "done "]])        # double entry
+    a = o.loc["FWSO-1/2627"]
+    assert a["state"] == "pending" and a["follow_ups"] == 2           # the double entry counts once; both date styles read
+    assert a["last_touch"] == pd.Timestamp("2026-11-19 10:00") and not a["status_not_updated"]   # "Call Done / done" is not payment
+    assert a["contact"] == ""                                          # 9.83E+19 is a broken number, not a contact
+    b = o.loc["FWSO-2/2627"]
+    assert b["state"] == "received" and b["paid_at"].normalize() == pd.Timestamp("2026-11-12")
+    c = o.loc["FWSO-3/2627"]
+    assert c["state"] == "pending" and c["held"]                       # part paid: hold, do not chase to cancel
+
+
+def test_crm_sheet_keeps_calls_made_before_call_log_began():
+    old = [HEAD, row("10/11/2026 10:00:00", "Alpha", "FWSO-1/2627", 50000, "LUV", "", "KIRAN",
+                     "msg drop  —  12/11/2026 11:00:00 AM", "call not pickup  —  13/11/2026 11:00:00 AM")]
+    o = crm([["2026-11-10", "FWSO-1/2627", "Alpha", "9000000001", "LUV", "₹50,000", "KIRAN", "Pending", "₹0", "", "₹50,000", ""]],
+            [["18/11/2026 11:00:00", "18/11/2026", "KIRAN", "FWSO-1/2627", "Alpha", "WhatsApp Sent", "kal karenge"]], old)
+    a = o.loc["FWSO-1/2627"]
+    assert a["follow_ups"] == 3 and a["last_touch"] == pd.Timestamp("2026-11-18 11:00")
+
+
+def test_crm_sheet_dates_are_day_first_and_many_payments_on_one_day_are_not_a_bulk_paste():
+    master = [[f"05/11/2026", f"FWSO-{n}/2627", f"Client {n}", "9000000001", "LUV", "₹1,000", "KIRAN", "Received", "₹1,000", "", "₹0", "2026-11-12"]
+              for n in range(1, 15)]
+    master.append(["12/11/2026", "FWSO-99/2627", "Late", "9000000002", "LUV", "₹1,000", "KIRAN", "Pending", "₹0", "", "₹1,000", ""])
+    o = crm(master, [])
+    assert o.loc["FWSO-1/2627", "created"] == pd.Timestamp("2026-11-05")       # 5 Nov, not 11 May
+    assert o.loc["FWSO-99/2627", "created"] == pd.Timestamp("2026-11-12")      # 12 Nov, not 11 Dec
+    assert o["paid_at"].notna().sum() == 14                                    # all 14 payments kept: none thrown out as a bulk paste
