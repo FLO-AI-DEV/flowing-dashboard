@@ -1,7 +1,7 @@
 import { ChevronRight, Phone } from "lucide-react";
 import { useState } from "react";
 import { useDashboard } from "../api/hooks";
-import type { PoOverview, PoPerson, PoPersonStat, PoReport } from "../api/types";
+import type { PoCallsToday, PoOverview, PoPerson, PoPersonStat, PoReport } from "../api/types";
 import { SendAll } from "../components/SendAll";
 import { SendPanel, useNudgeWho } from "../components/SendPanel";
 import { Empty, Notices, Panel } from "../components/ui";
@@ -23,6 +23,7 @@ const AGE_CHIPS: [keyof PoPersonStat & string, string, string][] = [
 function PersonList({ role, name, window, range, bucket, order, focus, boxLabel }: { role: Role; name: string; window: string; range: string; bucket: string; order: string; focus: Focus; boxLabel: string }) {
   const q = useDashboard<PoPerson>("/po/person", { role, name, window, range, bucket, order, focus });
   const who = useNudgeWho();
+  const [openRow, setOpenRow] = useState(-1);      // the PO card whose client list is open
   if (!q.data) return <p className="wrong-note">Loading…</p>;
   const d = q.data;
   const cols = d.table.columns.map((c) => c.key);
@@ -41,16 +42,6 @@ function PersonList({ role, name, window, range, bucket, order, focus, boxLabel 
           {d.call_clients.length > 0 && <> · still to call: <b className="num">{d.call_clients.length}</b> client{d.call_clients.length === 1 ? "" : "s"}, <b className="num">{d.todo}</b> PO{d.todo === 1 ? "" : "s"} (one call covers all POs of a client)</>}
         </div>
       )}
-      {role === "crm" && d.call_clients.length > 0 && (
-        <details className="po-more">
-          <summary>Call list by client ({d.call_clients.length})</summary>
-          <ul className="po-clients">
-            {d.call_clients.map((c) => (
-              <li key={c.client}><b>{c.client}</b> <span className="num">{inrShort(c.amount)}</span> · {c.pos} PO{c.pos === 1 ? "" : "s"} ({c.so.join(", ")}) · oldest day {c.day}</li>
-            ))}
-          </ul>
-        </details>
-      )}
       {!d.table.rows.length ? (
         <Empty title="Nothing here">No POs match this filter for {d.name}.</Empty>
       ) : (
@@ -58,26 +49,33 @@ function PersonList({ role, name, window, range, bucket, order, focus, boxLabel 
           {d.table.rows.map((r, i) => {
             const state = d.table.states[i];
             const tone = state === "late" ? "bad" : state === "due" ? "warn" : "good";
+            const dayN = Number(r[ix("Day")]);
+            const age = dayN <= 4 ? "on_track" : dayN <= 7 ? "due_soon" : dayN <= 10 ? "overdue" : "past_limit";   // the same bands and colours as the strip
             const phone = String(r[ix("Phone")] ?? "").split(/\s{2,}|\//)[0].replace(/[^\d+]/g, "");
             const last = String(r[ix("Last note")] ?? "");
             const client = String(r[ix("Client")]);
-            const same = d.table.todo?.[i] ? d.table.rows.filter((x, k) => d.table.todo[k] && String(x[ix("Client")]) === client).length : 1;
+            const mates = d.table.rows.map((_x, k) => k).filter((k) => String(d.table.rows[k][ix("Client")]) === client);
+            const same = d.table.todo?.[i] ? mates.filter((k) => d.table.todo[k]).length : 1;
             return (
-              <li key={i} className={`po-row tone-${tone}${d.table.done[i] ? " is-done" : ""}`}>
+              <li key={i} className={`po-row tone-${tone} agerow-${age}${d.table.done[i] ? " is-done" : ""}`}>
                 <div className="po-main">
                   <b className="po-client">{client}</b>
                   {d.table.todo?.[i] && <span className="po-chip call">Call today</span>}
                   {d.table.done[i] && <span className="po-chip called">Called today</span>}
-                  {same > 1 && <span className="po-chip same">{same} POs, one call covers all</span>}
+                  {same > 1 && <button type="button" className="po-chip same" style={{ cursor: "pointer" }} title="List this client's POs" onClick={() => setOpenRow(openRow === i ? -1 : i)}>{same} POs, one call covers all {openRow === i ? "▴" : "▾"}</button>}
                   <span className="po-so">{String(r[ix("PO")])}</span>
                   <span className="po-amt num">{inrShort(Number(r[ix("Amount ₹")]))}</span>
                   <span className={`po-day tone-${tone}`}>Day {String(r[ix("Day")])}</span>
-                  <span className={`po-timer tone-${tone}`}>{String(r[ix("Timer")])}</span>
-                  {String(r[ix("Level")] ?? "") && <span className={`po-level lv-${String(r[ix("Level")])}`}>{String(r[ix("Level")])}</span>}
                 </div>
+                {openRow === i && (
+                  <ul className="po-clients">
+                    {mates.map((k) => (
+                      <li key={k}><b>{String(d.table.rows[k][ix("PO")])}</b> <span className="num">{inrShort(Number(d.table.rows[k][ix("Amount ₹")]))}</span> · Day {String(d.table.rows[k][ix("Day")])}</li>
+                    ))}
+                  </ul>
+                )}
                 <div className="po-last">
-                  Follow-ups: <b>{String(r[ix("Calls")] ?? 0)}</b> · next is <b>#{String(r[ix("Next")] ?? "").replace("#", "")}</b>{Number(r[ix("Missed")] ?? 0) > 0 && <span className="po-missed"> · {String(r[ix("Missed")])} daily call{Number(r[ix("Missed")]) === 1 ? "" : "s"} missed</span>} · last follow-up: <b>{String(r[ix("Last follow-up")])}</b>{last ? <> · “{last}”</> : " · never followed up"}
-                  {String(r[ix("Promised")] ?? "") && <> · client promised <b>{String(r[ix("Promised")])}</b></>}
+                  Follow-ups done: <b>{String(r[ix("Calls")] ?? 0)}</b>{last ? <> · last: <b>{String(r[ix("Last follow-up")])}</b> · {last}</> : " · never followed up"}
                   {Number(r[ix("Part paid ₹")] ?? 0) > 0 && <> · part paid <b>{inrShort(Number(r[ix("Part paid ₹")]))}</b> (on hold)</>}
                 </div>
                 <div className="po-sub">
@@ -295,6 +293,32 @@ function MessageAll({ startRole }: { startRole: Role }) {
   return <SendAll testMode={!!who.data.test_mode} startRole={startRole} />;
 }
 
+/** Today's calls from Call_Log: how many, and by whom (the member who really called, not the one the order is assigned to). */
+function CallsToday({ c }: { c: PoCallsToday }) {
+  return (
+    <Panel title={`Calls today (${c.date})`} sub={c.total ? `${c.total} calls on ${c.orders} orders, from the CRM call log.` : "No calls logged yet today."}>
+      {c.people.length > 0 && (
+        <table className="po-team-table" aria-label="Calls today by caller">
+          <thead><tr><th>Caller</th><th>Calls</th><th>Orders</th>{c.columns.map((k) => <th key={k.key}>{k.label}</th>)}<th>Last call</th></tr></thead>
+          <tbody>
+            {c.people.map((p) => (
+              <tr key={p.name}>
+                <td><b>{p.name}</b></td><td className="num"><b>{p.calls}</b></td><td className="num">{p.orders}</td>
+                {c.columns.map((k) => <td key={k.key} className="num">{p[k.key] as number}</td>)}
+                <td className="num">{p.last}</td>
+              </tr>
+            ))}
+            <tr>
+              <td><b>Total</b></td><td className="num"><b>{c.total}</b></td><td className="num">{c.orders}</td>
+              {c.columns.map((k) => <td key={k.key} className="num">{c.totals[k.key]}</td>)}<td />
+            </tr>
+          </tbody>
+        </table>
+      )}
+    </Panel>
+  );
+}
+
 const KEYS = ["owner", "sales_person", "window", "view", "range", "bucket", "order"];
 
 export default function Payments() {
@@ -345,6 +369,7 @@ export default function Payments() {
                   </p>
                 )}
               </Panel>
+              {d.calls_today && <CallsToday c={d.calls_today} />}
               <Panel
                 title={view === "crm" ? "Calling team" : "Sales people"}
                 sub={view === "crm" ? "Click a name for their POs. Click “not followed up” to see exactly those POs and their last note." : "Click a name for their POs. Click “not followed up” to see exactly those POs and their last note."}

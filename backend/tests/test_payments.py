@@ -125,7 +125,7 @@ def test_person_view_today_list_and_overview():
     d["window"] = {"key": "60d", "label": "Last 60 days"}
     p = pm.person_dashboard(d, "crm", "kiran", today=pd.Timestamp(TODAY))
     assert p["todo"] == 1 and p["count"] == 2
-    assert p["table"]["rows"][0][0] == "Past limit" and "past the 10-day limit" in p["table"]["rows"][0][[c["key"] for c in p["table"]["columns"]].index("What to do")]
+    assert p["table"]["rows"][0][0] == "Past limit" and "confirm the cancel" in p["table"]["rows"][0][[c["key"] for c in p["table"]["columns"]].index("What to do")]
     assert p["table"]["done"] == [False, True]
     o = pm.po_overview(d, today=pd.Timestamp(TODAY))
     kp = {k["id"]: k["value"] for k in o["kpis"]}
@@ -327,3 +327,42 @@ def test_crm_sheet_dates_are_day_first_and_many_payments_on_one_day_are_not_a_bu
     assert o.loc["FWSO-1/2627", "created"] == pd.Timestamp("2026-11-05")       # 5 Nov, not 11 May
     assert o.loc["FWSO-99/2627", "created"] == pd.Timestamp("2026-11-12")      # 12 Nov, not 11 Dec
     assert o["paid_at"].notna().sum() == 14                                    # all 14 payments kept: none thrown out as a bulk paste
+
+
+def test_calls_today_counts_calls_by_the_member_who_made_them():
+    calls = [["22/12/2026 10:00:00", "22/12/2026", "KIRAN", "FWSO-1/2627", "A", "Call Done", "kal karenge"],
+             ["22/12/2026 10:02:00", "22/12/2026", "KIRAN", "FWSO-2/2627", "B", "Not Answered", ""],
+             ["22/12/2026 10:03:00", "22/12/2026", "KIRAN", "FWSO-2/2627", "B", "Not Answered", ""],     # double entry
+             ["2026-12-22 11:00:00", "2026-12-22", "NIKHIL", "FWSO-1/2627", "A", "WhatsApp Sent", ""],
+             ["21/12/2026 16:00:00", "21/12/2026", "NIKHIL", "FWSO-3/2627", "C", "Call Done", ""]]        # yesterday
+    out = pm.calls_today({"calls": pm.crm_calls([CL_HEAD, *calls])}, today="2026-12-22 15:00")
+    assert out["total"] == 3 and out["orders"] == 2
+    kiran = next(p for p in out["people"] if p["name"] == "Kiran")
+    assert kiran["calls"] == 2 and kiran["CALLDONE"] == 1 and kiran["NOTANSWERED"] == 1
+    assert next(p for p in out["people"] if p["name"] == "Nikhil")["WHATSAPPSENT"] == 1
+    assert pm.calls_today({}, today="2026-12-22") is None             # the old form log has no per-call data
+
+
+def test_last_call_status_shows_the_outcome_and_who_called():
+    master = [["2026-11-15", "FWSO-1/2627", "Alpha", "9000000001", "LUV", "₹50,000", "KIRAN", "Pending", "₹0", "", "₹50,000", ""],
+              ["2026-11-16", "FWSO-2/2627", "Beta", "9000000002", "LUV", "₹9,000", "KIRAN", "Pending", "₹0", "", "₹9,000", ""]]
+    calls = [["18/11/2026 11:00:00", "18/11/2026", "KIRAN", "FWSO-1/2627", "Alpha", "Not Answered", ""],
+             ["19/11/2026 10:00:00", "19/11/2026", "NIKHIL", "FWSO-1/2627", "Alpha", "Call Done", "kal karenge"]]
+    data = pm.parse_payments(pm.crm_grid([PM_HEAD, *master], [CL_HEAD, *calls]), tab="PO_Master", today=TODAY)
+    data["calls"] = pm.crm_calls([CL_HEAD, *calls])
+    pm.attach_call_status(data)
+    o = data["orders"].set_index("so")
+    assert o.loc["FWSO-1/2627", "last_note"] == "Call Done · Nikhil: kal karenge"       # the newest call, and who made it
+    assert o.loc["FWSO-2/2627", "last_note"] == ""                                       # never called: nothing invented
+
+
+def test_crm_sheet_read_as_raw_values_dates_arrive_as_serial_numbers():
+    """The dashboard reads Google's raw values: PO Date, Payment Date and Call_Log timestamps are serial numbers, phones are numbers."""
+    master = [[46372.7387, "FWSO-1/2627", "Alpha", 9000000001, "LUV", 50000, "KIRAN", "Pending", 0, "", 50000, ""],
+              [46370.5, "FWSO-2/2627", "Beta", 9.83106e19, "LUV", 20000, "KIRAN", "Received", 20000, "", 0, 46372]]
+    calls = [[46377.5, 46377, "KIRAN", "FWSO-1/2627", "Alpha", "Call Done", "kal karenge"]]
+    o = crm(master, calls)
+    assert o.loc["FWSO-1/2627", "created"] == pd.Timestamp("2026-12-16")              # 46372 = 16 Dec 2026
+    assert o.loc["FWSO-1/2627", "last_touch"] == pd.Timestamp("2026-12-21 12:00")      # 46377.5 = 21 Dec, noon
+    assert o.loc["FWSO-2/2627", "paid_at"].normalize() == pd.Timestamp("2026-12-16") and o.loc["FWSO-2/2627", "contact"] == ""
+    assert pm.calls_today({"calls": pm.crm_calls([CL_HEAD, *calls])}, today="2026-12-21 18:00")["total"] == 1

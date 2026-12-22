@@ -182,7 +182,7 @@ def _amount(v) -> float:
         return 0.0
 
 
-def parse_payments(grid, tab: str = TAB, today=None) -> dict:
+def parse_payments(grid, tab: str = TAB, today=None, track_from=None) -> dict:
     """Grid of 'Form responses 1' -> {"orders": DataFrame (one row per SO), "issues": [...]}"""
     today = pd.Timestamp(today) if today is not None else today_ist()
     lay = locate(grid, PAY_COLS, tab=tab)
@@ -276,6 +276,8 @@ def parse_payments(grid, tab: str = TAB, today=None) -> dict:
     close_day = d["paid_at"].where(d["paid_at"].notna(), d["last_touch"]).where(d["state"] != "pending", pd.NaT)
     end = close_day.dt.normalize().sub(pd.Timedelta(days=1)).where(d["state"] != "pending", yesterday)
     due_days = [follow_up_days(c, e if pd.notna(e) else c + pd.Timedelta(days=DAILY_DAYS)) for c, e in zip(d["created"], end)]
+    if track_from is not None:        # calls are only on record from this day: earlier days cannot be called "missed"
+        due_days = [[x for x in days if x >= pd.Timestamp(track_from)] for days in due_days]
     d["fu_expected"] = [len(x) for x in due_days]
     d["fu_done"] = [sum(1 for day in x if day in set(cd)) for x, cd in zip(due_days, d["call_days"])]
     d["fu_missed"] = d["fu_expected"] - d["fu_done"]
@@ -322,9 +324,19 @@ def _cell(row, i) -> str:
     return str(row[i]).strip() if 0 <= i < len(row) and row[i] is not None else ""
 
 
+def _serial(s: str):
+    """A Google Sheets date-time number ('46377.4927', as the API gives dates) -> Timestamp, else None."""
+    if re.fullmatch(r"\d{5}(\.\d+)?", s):
+        return (pd.Timestamp("1899-12-30") + pd.Timedelta(days=float(s))).round("s")
+    return None
+
+
 def _call_time(v):
-    """'21/12/2026 11:40:57' (day-first) or '2026-12-21 11:49:31' (the sheet writes both) -> Timestamp or NaT."""
+    """'21/12/2026 11:40:57' (day-first), '2026-12-21 11:49:31' or a sheet serial number -> Timestamp or NaT."""
     s = str(v or "").strip()
+    n = _serial(s)
+    if n is not None:
+        return n
     if re.match(r"\d{4}-\d{2}-\d{2}", s):
         return pd.to_datetime(s, errors="coerce")
     return pd.to_datetime(s, format="%d/%m/%Y %H:%M:%S", errors="coerce")
@@ -332,7 +344,11 @@ def _call_time(v):
 
 def _sheet_day(v):
     """A date cell as the sheet shows it: '2026-12-21' (ISO) or '19/12/2026' (day first). Never month-first."""
-    s = str(v or "").strip()[:10]
+    s = str(v or "").strip()
+    n = _serial(s)
+    if n is not None:
+        return n.normalize()
+    s = s[:10]
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
         return pd.to_datetime(s, format="%Y-%m-%d", errors="coerce")
     return pd.to_datetime(s, format="%d/%m/%Y", errors="coerce")
@@ -358,6 +374,47 @@ def _old_notes(grid) -> dict:
     return out
 
 
+def crm_calls(call_log) -> list:
+    """Call_Log -> [{ts, so, member, action, text}] oldest first. A call entered twice within a few minutes counts once; a note
+    carried over from the old log loses its own stamp; "Call Done / done" says nothing about payment."""
+    if not call_log:
+        return []
+    ch = call_log[0]
+    ct, cm, cs, ca, cr = _col(ch, "Timestamp"), _col(ch, "CRM Member"), _col(ch, "SO No"), _col(ch, "Action"), _col(ch, "Remarks")
+    parsed = []
+    for r in call_log[1:]:
+        ts, so = _call_time(_cell(r, ct)), _cell(r, cs).upper().replace(" ", "")
+        if so and pd.notna(ts):
+            parsed.append((ts, so, _cell(r, cm).title(), _cell(r, ca), _cell(r, cr)))
+    out, last_seen = [], {}
+    for ts, so, member, action, remark in sorted(parsed, key=lambda x: x[0]):
+        remark = _STAMP.sub("", remark).strip(" —–-")
+        if norm_key(remark) == "DONE" and norm_key(action) != "PAYMENTRECEIVED":
+            remark = ""
+        text = " ".join(x for x in (CALL_TEXT.get(norm_key(action), action.lower()), remark) if x)
+        key = (so, norm_key(text))
+        if key in last_seen and ts - last_seen[key] < pd.Timedelta(minutes=SAME_CALL_MIN):
+            continue
+        last_seen[key] = ts
+        out.append({"ts": ts, "so": so, "member": member or "(unknown)", "action": action, "text": text, "remark": remark})
+    return out
+
+
+def attach_call_status(data) -> None:
+    """The newest Call_Log call of each order becomes its "last note" on the page: 'Not answered · Kiran: msg drop', so the page
+    shows the status of the last call and who made it. Orders with no call in Call_Log keep the note from the old form log."""
+    d, calls = data.get("orders"), data.get("calls") or []
+    if d is None or d.empty or not calls:
+        return
+    latest = {c["so"]: c for c in calls}                      # calls are oldest first: the last one wins
+    def line(so, fallback):
+        c = latest.get(so)
+        if not c:
+            return fallback
+        return f"{c['action']} · {c['member']}" + (f": {c['remark']}" if c["remark"] else "")
+    d["last_note"] = [line(k, n) for k, n in zip(d["so_key"], d["last_note"])]
+
+
 def crm_grid(po_master, call_log, old_log=None) -> list:
     """PO_Master + Call_Log (+ the old form log, for calls before Call_Log began) -> a grid shaped like the old log."""
     if not po_master:
@@ -367,27 +424,9 @@ def crm_grid(po_master, call_log, old_log=None) -> list:
         "date": ("PO Date",), "so": ("SO No",), "party": ("Party Name",), "contact": ("Contact No",),
         "sp": ("Sales Person",), "amount": ("PO Amount",), "owner": ("Assigned To",), "status": ("Status",),
         "recv": ("Received Amount",), "paid_on": ("Payment Date",)}.items()}
-    # calls, newest last; the same call entered twice within a few minutes counts once
     calls: dict = {}
-    if call_log:
-        ch = call_log[0]
-        ct, cs, ca, cr = _col(ch, "Timestamp"), _col(ch, "SO No"), _col(ch, "Action"), _col(ch, "Remarks")
-        parsed = []
-        for r in call_log[1:]:
-            ts, so = _call_time(_cell(r, ct)), _cell(r, cs).upper().replace(" ", "")
-            if so and pd.notna(ts):
-                parsed.append((ts, so, _cell(r, ca), _cell(r, cr)))
-        last_seen: dict = {}
-        for ts, so, action, remark in sorted(parsed, key=lambda x: x[0]):
-            remark = _STAMP.sub("", remark).strip(" —–-")          # a note carried over from the old log: its own stamp goes
-            if norm_key(remark) == "DONE" and norm_key(action) != "PAYMENTRECEIVED":
-                remark = ""                                          # "Call Done / done" says nothing about payment
-            text = " ".join(x for x in (CALL_TEXT.get(norm_key(action), action.lower()), remark) if x)
-            key = (so, norm_key(text))
-            if key in last_seen and ts - last_seen[key] < pd.Timedelta(minutes=SAME_CALL_MIN):
-                continue
-            last_seen[key] = ts
-            calls.setdefault(so, []).append(_stamped(text, ts))
+    for c in crm_calls(call_log):
+        calls.setdefault(c["so"], []).append(_stamped(c["text"], c["ts"]))
     old = _old_notes(old_log) if old_log else {}
     rows, widest = [], MIN_NOTE_COLS
     for r in po_master[1:]:
@@ -556,28 +595,27 @@ def action_text(r) -> str:
     if r["status_not_updated"]:
         return "Note says paid — set PAYMENT STATUS to RECIEVED"
     n, b = int(r["days_out"]), r["bucket"]
-    miss = f" · missed {int(r['fu_missed'])} daily call{'s' if r['fu_missed'] != 1 else ''}" if r.get("fu_missed", 0) > 0 else ""
     if r.get("promise_broken"):
-        return f"Day {n}, client promised {r['promised']:%d %b} and has not paid — call now"
+        return f"Client promised {r['promised']:%d %b} and has not paid — call now"
     if r.get("promise_kept_wait"):
-        return f"Day {n}, client promised {r['promised']:%d %b} — wait, then check"
+        return f"Client promised {r['promised']:%d %b} — wait, then check"
     if r.get("held") and b in ("past_limit", "overdue"):
-        return f"Day {n}, part payment ₹{r['part_paid_n']:,.0f} received, on hold — collect the balance ₹{max(r['amount_n'] - r['part_paid_n'], 0):,.0f}"
+        return f"Part payment ₹{r['part_paid_n']:,.0f} received, on hold — collect the balance ₹{max(r['amount_n'] - r['part_paid_n'], 0):,.0f}"
     if b == "not_sent":
         return "PO not sent yet — send the PO to the client"
     if b == "past_limit":
-        return f"Day {n}, past the {LIMIT_DAYS}-day limit — get the payment or confirm the cancel with Kavita today{miss}"
+        return "Get the payment or confirm the cancel with Kavita today"
     if b == "overdue":
-        return f"Day {n}, overdue — ask the client for a payment date; {r['sales_person']} and Kavita are told{miss}"
+        return f"Ask the client for a payment date; {r['sales_person']} and Kavita are told"
     if b == "due_soon":
         left = DUE_DAYS - n
         due = "payment due today" if left == 0 else f"payment due in {left} day{'s' if left != 1 else ''}"
-        return f"Day {n}, {due} — call and remind{miss}"
+        return f"{due.capitalize()} — call and remind"
     if r["calls"] == 0:
         return f"PO made {n} day{'s' if n != 1 else ''} ago — follow-up 1 is due"
     if r["stale"]:
-        return f"Day {n}, follow-up {int(r['fu_next'])} is due (last call {int(r['days_since_touch'])}d ago){miss}"
-    return f"Day {n}, on track"
+        return f"Follow-up due (last call {int(r['days_since_touch'])}d ago)"
+    return "On track"
 
 
 def _stats(g: pd.DataFrame) -> dict:
@@ -654,12 +692,40 @@ def periods_summary(d: pd.DataFrame) -> list[dict]:
     return out
 
 
+ACTION_COLS = [("CALLDONE", "Call done"), ("WHATSAPPSENT", "WhatsApp sent"), ("NOTANSWERED", "Not answered"),
+               ("PAYMENTRECEIVED", "Payment received")]
+
+
+def calls_today(data, today=None):
+    """How many calls the team made today and who made them, from Call_Log (the member who really called, not the one the
+    order is assigned to). None when the data has no call log (the old form log has no caller or time per call)."""
+    calls = data.get("calls")
+    if calls is None:
+        return None
+    today = (pd.Timestamp(today) if today is not None else today_ist()).normalize()
+    day = [c for c in calls if c["ts"].normalize() == today]
+    known = {k for k, _ in ACTION_COLS}
+    people = []
+    for name in sorted({c["member"] for c in day}):
+        mine = [c for c in day if c["member"] == name]
+        row = {"name": name, "calls": len(mine), "orders": len({c["so"] for c in mine}),
+               "last": f"{max(c['ts'] for c in mine):%I:%M %p}".lstrip("0")}
+        for k, _lab in ACTION_COLS:
+            row[k] = sum(1 for c in mine if norm_key(c["action"]) == k)
+        row["OTHER"] = sum(1 for c in mine if norm_key(c["action"]) not in known)
+        people.append(row)
+    people.sort(key=lambda r: -r["calls"])
+    return {"date": f"{today:%d %b}", "total": len(day), "orders": len({c["so"] for c in day}),
+            "columns": [{"key": k, "label": lab} for k, lab in ACTION_COLS] + [{"key": "OTHER", "label": "Other"}],
+            "totals": {k: sum(r[k] for r in people) for k in [k for k, _ in ACTION_COLS] + ["OTHER"]}, "people": people}
+
+
 def po_overview(data, today=None, period: str = "", bucket: str = "") -> dict:
     """Kavita's view: headline numbers, how many POs sit in each age band, and one row per caller / sales person."""
     today = pd.Timestamp(today) if today is not None else today_ist()
     d = data["orders"]
     win = data.get("window", {})
-    base = {"title": "SO follow-up", "notices": data.get("issues", []), "window": win, "rules": {
+    base = {"title": "SO follow-up", "notices": data.get("issues", []), "window": win, "calls_today": calls_today(data, today), "rules": {
         "due_days": DUE_DAYS, "limit_days": LIMIT_DAYS}, "period": period if period in PERIODS else "",
         "bucket": bucket if bucket in FILTER_KEYS else "", "periods": periods_summary(d)}
     d = scope_period(d, period)
