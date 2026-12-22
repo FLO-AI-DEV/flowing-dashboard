@@ -30,6 +30,7 @@ from .dashboards import purchase as purch
 from .dashboards import logistics as logi
 from .dashboards import chase
 from .sources.google import SheetAccessError
+from .tables import notice
 
 KINDS = ["orders", "payments"]
 REFRESH_AHEAD = 0.5          # a cached read older than half its life is re-read in the background
@@ -293,8 +294,58 @@ class DataStore:
         raise KeyError(kind)
 
     def payments_dataset(self, window: str = DEFAULT_PO_WINDOW) -> Dataset:
-        """The PO log, but only the rows of `window` (see PO_WINDOWS). Rows are in time order, so the first row of the
-        window is found from column A alone; the rest of the log is never downloaded."""
+        """The payment follow-up page's data. Since Dec 2026 the CRM team works in PO_Master (one row per order) and Call_Log
+        (one row per call) of the "New po sheet"; both are read from the sheet itself. Calls made before Call_Log began come
+        from the old form log (read through its mirror, see _payments_old). If the new tabs cannot be read, the old log is
+        shown, with a notice, so the page never goes blank."""
+        window = window if window in PO_WINDOWS else DEFAULT_PO_WINDOW
+        cid = SHEET_REGISTRY["payments"].get("source_id")
+        old = self._payments_old(window)
+        if self.settings.data_source == "demo" or not cid:        # the demo data only has the old form log
+            return old
+        try:
+            master = self.part(cid, "PO_Master", "A1:T6000", ttl=120)
+            calls = self.part(cid, "Call_Log", "A1:G9500", ttl=60)
+        except Exception as e:
+            if old.data is None:
+                return old
+            shown = dict(old.data)                       # a copy: the cached old data must not collect a notice per call
+            shown["issues"] = [notice(f"The new PO_Master / Call_Log tabs could not be read ({type(e).__name__}); showing the old "
+                                      "form log, which stopped on 19 Dec 2026.", "warning")] + list(old.data.get("issues", []))
+            return Dataset(old.kind, shown, old.fetched_at, old.version, error=old.error, stale=old.stale, tabs=old.tabs)
+        old_grid = old.data.get("grid") if old.data else None
+        entries = [master, calls]
+        version = _digest([e.version for e in entries] + [old.version or "", window, str(today_ist().date())])
+        key = ("payments_crm", window)
+        with self._parsed_lock:
+            cached = self._parsed.get(key)
+        if cached and cached[0] == version:
+            data = cached[1]
+        else:
+            try:
+                data = pays.parse_payments(pays.crm_grid(master.value, calls.value, old_grid), tab="PO_Master")
+            except SheetAccessError as e:
+                return Dataset("payments", None, min(x.fetched_at for x in entries), version, error=str(e), tabs=["PO_Master"])
+            d = data["orders"]
+            start = po_window_start(window)
+            if len(d):
+                older_open = int(((d["created"] < start) & (d["state"] == "pending")).sum())
+                data["orders"] = d[d["created"].isna() | (d["created"] >= start) | (d["state"] == "pending")].reset_index(drop=True)
+            else:
+                older_open = 0
+            if old.data is None:
+                data["issues"] = list(data.get("issues", [])) + [notice(
+                    "The old form log could not be read, so calls made before 21 Dec 2026 are not counted.", "warning")]
+            data["window"] = {"key": window, "label": PO_WINDOWS[window][0], "start": start.strftime("%d %b %Y"),
+                              "rows": int(len(data["orders"])), "log_rows": int(len(d)), "older_open": older_open}
+            with self._parsed_lock:
+                self._parsed[key] = (version, data)
+        err = next((e.error for e in entries if e.error), None)
+        return Dataset("payments", data, min(e.fetched_at for e in entries), version, error=err, stale=bool(err), tabs=["PO_Master", "Call_Log"])
+
+    def _payments_old(self, window: str = DEFAULT_PO_WINDOW) -> Dataset:
+        """The old PO log ("Form responses 1" through its mirror), but only the rows of `window` (see PO_WINDOWS). Rows are in
+        time order, so the first row of the window is found from column A alone; the rest of the log is never downloaded."""
         window = window if window in PO_WINDOWS else DEFAULT_PO_WINDOW
         sid = SHEET_REGISTRY["payments"]["id"]
         extra, runs, old_open = [], [], 0
@@ -353,6 +404,7 @@ class DataStore:
             data["window"] = {"key": window, "label": PO_WINDOWS[window][0], "start": start.strftime("%d %b %Y"),
                               "rows": max(0, last - first_row + 1) if body is not None else 0, "log_rows": last - 1,
                               "older_open": old_open}
+            data["grid"] = grid                            # the new reader takes the old calls from here
             with self._parsed_lock:
                 self._parsed[key] = (version, data)
         return Dataset("payments", data, fetched, version, error=stale_err, stale=bool(stale_err), tabs=[tab])
