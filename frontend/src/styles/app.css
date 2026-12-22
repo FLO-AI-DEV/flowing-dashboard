@@ -2266,3 +2266,7 @@ button.perf-card.is-set { outline: 2px solid var(--accent); outline-offset: 1px;
 .inv-row:hover { background: var(--well); }
 button.inv-design { all: unset; display: flex; align-items: center; gap: 10px; min-width: 220px; cursor: pointer; text-align: left; }
 button.inv-design:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+
+/* a PO card takes the colour of its age band, the same as the strip above the list */
+.po-row.agerow-on_track{--ab:var(--pos)} .po-row.agerow-due_soon{--ab:#d99a1c} .po-row.agerow-overdue{--ab:var(--neg)} .po-row.agerow-past_limit{--ab:var(--neg-ink,#8f1a24)}
+.po-row[class*=agerow-]{border-left-color:var(--ab)} .po-row[class*=agerow-] .po-chip.call{background:transparent;color:var(--ab);border-color:var(--ab)} .po-row[class*=agerow-] .po-day{color:var(--ab);border:1px solid var(--ab);background:transparent}

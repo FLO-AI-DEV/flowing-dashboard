@@ -292,8 +292,15 @@ export interface PoEscalationRow {
   sales_person: string; calls: number; missed: number; note: string; held: boolean;
 }
 export interface PoEscalation { levels: PoBucket[]; rows: PoEscalationRow[]; total: number }
+export interface PoCallsToday {
+  date: string; total: number; orders: number;
+  columns: { key: string; label: string }[];
+  totals: Record<string, number>;
+  people: ({ name: string; calls: number; orders: number; last: string } & Record<string, number | string>)[];
+}
 export interface PoOverview extends Envelope {
   title: string;
+  calls_today: PoCallsToday | null;
   kpis: Kpi[];
   buckets: PoBucket[];
   callers: TableData;

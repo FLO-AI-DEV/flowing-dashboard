@@ -300,30 +300,29 @@ class DataStore:
         shown, with a notice, so the page never goes blank."""
         window = window if window in PO_WINDOWS else DEFAULT_PO_WINDOW
         cid = SHEET_REGISTRY["payments"].get("source_id")
-        old = self._payments_old(window)
         if self.settings.data_source == "demo" or not cid:        # the demo data only has the old form log
-            return old
+            return self._payments_old(window)
         try:
             master = self.part(cid, "PO_Master", "A1:T6000", ttl=120)
             calls = self.part(cid, "Call_Log", "A1:G9500", ttl=60)
         except Exception as e:
-            if old.data is None:
-                return old
-            shown = dict(old.data)                       # a copy: the cached old data must not collect a notice per call
-            shown["issues"] = [notice(f"The new PO_Master / Call_Log tabs could not be read ({type(e).__name__}); showing the old "
-                                      "form log, which stopped on 19 Dec 2026.", "warning")] + list(old.data.get("issues", []))
-            return Dataset(old.kind, shown, old.fetched_at, old.version, error=old.error, stale=old.stale, tabs=old.tabs)
-        old_grid = old.data.get("grid") if old.data else None
+            return Dataset("payments", None, time.time(), "", error=f"PO_Master / Call_Log could not be read ({type(e).__name__})",
+                           tabs=["PO_Master", "Call_Log"])
         entries = [master, calls]
-        version = _digest([e.version for e in entries] + [old.version or "", window, str(today_ist().date())])
+        version = _digest([e.version for e in entries] + [window, str(today_ist().date())])
         key = ("payments_crm", window)
         with self._parsed_lock:
             cached = self._parsed.get(key)
         if cached and cached[0] == version:
             data = cached[1]
         else:
+            made = pays.crm_calls(calls.value)
+            first = min((c["ts"] for c in made), default=None)     # calls are on record from this day: earlier days are not "missed"
             try:
-                data = pays.parse_payments(pays.crm_grid(master.value, calls.value, old_grid), tab="PO_Master")
+                data = pays.parse_payments(pays.crm_grid(master.value, calls.value), tab="PO_Master",
+                                           track_from=first.normalize() if first is not None else None)
+                data["calls"] = made          # who called, when, with what outcome (for the "Calls today" panel)
+                pays.attach_call_status(data)
             except SheetAccessError as e:
                 return Dataset("payments", None, min(x.fetched_at for x in entries), version, error=str(e), tabs=["PO_Master"])
             d = data["orders"]
@@ -333,9 +332,6 @@ class DataStore:
                 data["orders"] = d[d["created"].isna() | (d["created"] >= start) | (d["state"] == "pending")].reset_index(drop=True)
             else:
                 older_open = 0
-            if old.data is None:
-                data["issues"] = list(data.get("issues", [])) + [notice(
-                    "The old form log could not be read, so calls made before 21 Dec 2026 are not counted.", "warning")]
             data["window"] = {"key": window, "label": PO_WINDOWS[window][0], "start": start.strftime("%d %b %Y"),
                               "rows": int(len(data["orders"])), "log_rows": int(len(d)), "older_open": older_open}
             with self._parsed_lock:
