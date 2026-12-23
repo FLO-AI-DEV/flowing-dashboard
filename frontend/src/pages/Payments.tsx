@@ -55,7 +55,9 @@ function PersonList({ role, name, window, range, bucket, order, focus, boxLabel 
             const last = String(r[ix("Last note")] ?? "");
             const client = String(r[ix("Client")]);
             const mates = d.table.rows.map((_x, k) => k).filter((k) => String(d.table.rows[k][ix("Client")]) === client);
-            const same = d.table.todo?.[i] ? mates.filter((k) => d.table.todo[k]).length : 1;
+            if (mates[0] !== i) return null;                // one card per client: its other POs are in the drop-down
+            const same = mates.length;
+            const total = mates.reduce((n, k) => n + Number(d.table.rows[k][ix("Amount ₹")] ?? 0), 0);
             return (
               <li key={i} className={`po-row tone-${tone} agerow-${age}${d.table.done[i] ? " is-done" : ""}`}>
                 <div className="po-main">
@@ -63,8 +65,8 @@ function PersonList({ role, name, window, range, bucket, order, focus, boxLabel 
                   {d.table.todo?.[i] && <span className="po-chip call">Call today</span>}
                   {d.table.done[i] && <span className="po-chip called">Called today</span>}
                   {same > 1 && <button type="button" className="po-chip same" style={{ cursor: "pointer" }} title="List this client's POs" onClick={() => setOpenRow(openRow === i ? -1 : i)}>{same} POs, one call covers all {openRow === i ? "▴" : "▾"}</button>}
-                  <span className="po-so">{String(r[ix("PO")])}</span>
-                  <span className="po-amt num">{inrShort(Number(r[ix("Amount ₹")]))}</span>
+                  {same === 1 && <span className="po-so">{String(r[ix("PO")])}</span>}
+                  <span className="po-amt num">{inrShort(total)}</span>
                   <span className={`po-day tone-${tone}`}>Day {String(r[ix("Day")])}</span>
                 </div>
                 {openRow === i && (
