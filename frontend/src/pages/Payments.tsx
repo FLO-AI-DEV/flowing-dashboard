@@ -153,7 +153,6 @@ function PersonReport({ role, name, window }: { role: Role; name: string; window
         </section>
         <section>
           <h4>Daily follow-up discipline</h4>
-          <div className={`po-rep-row${r.discipline.compliance_pct < 80 ? " bad" : ""}`}><span>Daily calls made</span><b className="num">{r.discipline.compliance_pct}%</b><em className="num">{r.discipline.done} of {r.discipline.expected}</em></div>
           <div className="po-rep-row"><span>Missed days</span><b className="num">{r.discipline.missed}</b><em>Sundays not counted</em></div>
           <div className="po-rep-row"><span>Escalated: 5–7 · 8–10 · 11+ days</span><b className="num">{r.discipline.escalated.l1} · {r.discipline.escalated.l2} · {r.discipline.escalated.l3}</b><em /></div>
           {r.discipline.worst.map((w) => (
@@ -230,9 +229,6 @@ function People({ role, people, window, range, bucket, order, boxLabel, first }:
                 ) : (
                   <span className="po-stat"><b className="num">{p.open}</b> open · {inrShort(p.open_amt)}</span>
                 )}
-                {role === "crm" && (
-                  <span className={`po-stat${p.compliance < 80 ? " bad" : ""}`} title={`Daily calls made in the first 7 days, Sundays skipped${p.fu_missed ? `. ${p.fu_missed} missed.` : ""}`}><b className="num">{Math.round(p.compliance)}%</b> calls made</span>
-                )}
                 {role === "sp" && <span className={`po-stat${p.cancelled ? " bad" : ""}`} title={`${p.cancelled} POs · ${inrShort(p.cancelled_amt)}`}><b className="num">{p.cancel_pct.toFixed(1)}%</b> cancelled</span>}
                 {role === "sp" && <span className={`po-stat${risk ? " bad" : ""}`}><b className="num">{risk}</b> at risk (11+ days)</span>}
                 <button type="button" className="fbtn po-rep-btn" aria-pressed={rep === p.name} onClick={() => setRep(rep === p.name ? null : p.name)}>
@@ -268,15 +264,14 @@ function TeamReport({ people, role }: { people: PoPersonStat[]; role: Role }) {
         </span>
       </div>
       <table className="po-team-table">
-        <thead><tr><th>Name</th><th>Open</th><th>Open ₹</th><th>8+ days</th><th>Cancelled</th><th>Cancel rate</th><th>Avg calls / client</th><th>Daily calls made</th><th>Missed days</th><th>Paid %</th></tr></thead>
+        <thead><tr><th>Name</th><th>Open</th><th>Open ₹</th><th>8+ days</th><th>Cancelled</th><th>Cancel rate</th><th>Avg calls / client</th><th>Paid %</th></tr></thead>
         <tbody>
           {people.map((p) => (
             <tr key={p.name}>
               <td><b>{p.name}</b></td><td className="num">{p.open}</td><td className="num">{inrShort(p.open_amt)}</td>
               <td className={`num${p.overdue + p.past_limit ? " bad" : ""}`}>{p.overdue + p.past_limit}</td>
               <td className="num">{p.cancelled} · {inrShort(p.cancelled_amt)}</td><td className={`num${p.cancel_pct >= 10 ? " bad" : ""}`}>{p.cancel_pct.toFixed(1)}%</td><td className="num">{p.calls_per_client.toFixed(1)}</td>
-              <td className={`num${p.compliance < 80 ? " bad" : ""}`}>{Math.round(p.compliance)}%</td>
-              <td className="num">{p.fu_missed}</td><td className="num">{Math.round(p.paid_pct)}%</td>
+              <td className="num">{Math.round(p.paid_pct)}%</td>
             </tr>
           ))}
         </tbody>
