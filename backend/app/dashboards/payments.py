@@ -936,7 +936,6 @@ def person_report(data, role: str, name: str, today=None) -> dict:
         f"Paid so far: {out['paid_pct']}% by value ({out['paid']['count']} POs). Cancelled: {out['cancelled']['count']}.\n"
         f"Calls made: {round(st['calls_per_client'], 1)} per client, {round(st['calls_per_po'], 1)} per PO.\n"
         f"Cancellations: {st['cancelled']} POs ({_lakh(st['cancelled_amt'])}), {round(st['cancel_pct'], 1)}% of POs. At risk of cancelling (11+ days): {len(risk)} POs, {_lakh(float(risk['amount_n'].sum()))}.\n"
-        f"Follow-up discipline: {round(st['compliance'])}% of daily calls made ({st['fu_missed']} missed).\n"
         f"Last 30 days: {out['recent']['sent']} POs sent ({_lakh(out['recent']['sent_amount'])}), {out['recent']['paid_pct']}% paid.\n"
         + "By age: " + ", ".join(f"{a['label']} {a['count']}" for a in ages) + ".")
     return out
