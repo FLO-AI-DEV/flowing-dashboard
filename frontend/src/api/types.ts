@@ -296,7 +296,8 @@ export interface PoCallsToday {
   date: string; total: number; orders: number;
   columns: { key: string; label: string }[];
   totals: Record<string, number>;
-  people: ({ name: string; calls: number; orders: number; last: string } & Record<string, number | string>)[];
+  paid: number; collected: number;
+  people: ({ name: string; calls: number; orders: number; last: string; paid: number; collected: number } & Record<string, number | string>)[];
 }
 export interface PoOverview extends Envelope {
   title: string;

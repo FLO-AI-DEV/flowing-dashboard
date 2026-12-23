@@ -296,18 +296,19 @@ function CallsToday({ c }: { c: PoCallsToday }) {
     <Panel title={`Calls today (${c.date})`} sub={c.total ? `${c.total} calls on ${c.orders} orders, from the CRM call log.` : "No calls logged yet today."}>
       {c.people.length > 0 && (
         <table className="po-team-table" aria-label="Calls today by caller">
-          <thead><tr><th>Caller</th><th>Calls</th><th>Orders</th>{c.columns.map((k) => <th key={k.key}>{k.label}</th>)}<th>Last call</th></tr></thead>
+          <thead><tr><th>Caller</th><th>Calls</th><th>Orders</th>{c.columns.map((k) => <th key={k.key}>{k.label}</th>)}<th>POs paid</th><th>Collected</th><th>Last call</th></tr></thead>
           <tbody>
             {c.people.map((p) => (
               <tr key={p.name}>
                 <td><b>{p.name}</b></td><td className="num"><b>{p.calls}</b></td><td className="num">{p.orders}</td>
                 {c.columns.map((k) => <td key={k.key} className="num">{p[k.key] as number}</td>)}
+                <td className="num">{p.paid}</td><td className="num">{p.collected ? inrShort(p.collected) : "—"}</td>
                 <td className="num">{p.last}</td>
               </tr>
             ))}
             <tr>
               <td><b>Total</b></td><td className="num"><b>{c.total}</b></td><td className="num">{c.orders}</td>
-              {c.columns.map((k) => <td key={k.key} className="num">{c.totals[k.key]}</td>)}<td />
+              {c.columns.map((k) => <td key={k.key} className="num">{c.totals[k.key]}</td>)}<td className="num"><b>{c.paid}</b></td><td className="num"><b>{c.collected ? inrShort(c.collected) : "—"}</b></td><td />
             </tr>
           </tbody>
         </table>

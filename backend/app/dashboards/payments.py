@@ -447,7 +447,7 @@ def crm_grid(po_master, call_log, old_log=None) -> list:
         recv = _amount(_cell(r, i["recv"]))
         rows.append([created, _cell(r, i["party"]), so, contact, _cell(r, i["amount"]), _cell(r, i["sp"]), "YES",
                      "RECIEVED" if received else "CANCEL" if "CANCEL" in status else "", _cell(r, i["owner"]), notes,
-                     str(recv) if recv > 0 and not received else ""])
+                     str(recv) if recv > 0 else ""])
         widest = max(widest, len(notes))
     head = (["Timestamp", "PARTY NAME", "SO NO", "CONTACT NO", "AMOUNT", "SALES PERSON", "PO SEND", "PAYMENT STATUS", "ASSIGNED TO"]
             + [f"FOLLOW UP -{n}" for n in range(1, widest + 1)] + ["Column 20", "PART PAYMENT RECEIVED"])
@@ -635,7 +635,7 @@ def _stats(g: pd.DataFrame) -> dict:
         "cancelled": len(can), "cancelled_amt": float(can["amount_n"].sum()),
         "days_to_pay": float(rec["collect_days"].median()) if rec["collect_days"].notna().any() else None,
         "todo": int(g["todo"].sum()), "todo_clients": int(g.loc[g["todo"], "client"].nunique()), "done_today": int(g["done_today"].sum()),
-        "paid_today_amt": float(g.loc[g["paid_today"], "amount_n"].sum()),
+        "paid_today_amt": float(g.loc[g["paid_today"], "part_paid_n"].where(g.loc[g["paid_today"], "part_paid_n"] > 0, g.loc[g["paid_today"], "amount_n"]).sum()),
         "never": int(((g["state"] == "pending") & (g["follow_ups"] == 0)).sum()),
         "fix": int(g["status_not_updated"].sum()),
         "stale": int(g["stale"].sum()),
@@ -706,18 +706,26 @@ def calls_today(data, today=None):
     day = [c for c in calls if c["ts"].normalize() == today]
     known = {k for k, _ in ACTION_COLS}
     people = []
-    for name in sorted({c["member"] for c in day}):
+    od = data.get("orders")
+    paid = od[od["paid_today"]].copy() if od is not None and len(od) else pd.DataFrame()
+    if len(paid):                                # what was collected: the amount received, else the whole PO
+        paid["got"] = paid["part_paid_n"].where(paid["part_paid_n"] > 0, paid["amount_n"])
+    for name in sorted({c["member"] for c in day} | (set(paid["owner"]) if len(paid) else set())):
         mine = [c for c in day if c["member"] == name]
+        pm_ = paid[paid["owner"].str.casefold() == name.casefold()] if len(paid) else paid
         row = {"name": name, "calls": len(mine), "orders": len({c["so"] for c in mine}),
-               "last": f"{max(c['ts'] for c in mine):%I:%M %p}".lstrip("0")}
+               "last": f"{max(c['ts'] for c in mine):%I:%M %p}".lstrip("0") if mine else "—",
+               "paid": int(len(pm_)), "collected": float(pm_["got"].sum()) if len(pm_) else 0.0}
         for k, _lab in ACTION_COLS:
             row[k] = sum(1 for c in mine if norm_key(c["action"]) == k)
         row["OTHER"] = sum(1 for c in mine if norm_key(c["action"]) not in known)
         people.append(row)
     people.sort(key=lambda r: -r["calls"])
+    shown = [(k, lab) for k, lab in ACTION_COLS if k != "PAYMENTRECEIVED"]      # payments come from PO_Master (the "Paid" columns)
     return {"date": f"{today:%d %b}", "total": len(day), "orders": len({c["so"] for c in day}),
-            "columns": [{"key": k, "label": lab} for k, lab in ACTION_COLS] + [{"key": "OTHER", "label": "Other"}],
-            "totals": {k: sum(r[k] for r in people) for k in [k for k, _ in ACTION_COLS] + ["OTHER"]}, "people": people}
+            "columns": [{"key": k, "label": lab} for k, lab in shown] + [{"key": "OTHER", "label": "Other"}],
+            "totals": {k: sum(r[k] for r in people) for k in [k for k, _ in shown] + ["OTHER"]},
+            "paid": sum(r["paid"] for r in people), "collected": sum(r["collected"] for r in people), "people": people}
 
 
 def po_overview(data, today=None, period: str = "", bucket: str = "") -> dict:
@@ -745,7 +753,7 @@ def po_overview(data, today=None, period: str = "", bucket: str = "") -> dict:
         kpi(f"Due in {DUE_DAYS} days", len(soon), hint=_lakh(soon["amount_n"].sum()), tone="warn", id="soon"),
         kpi(f"Overdue ({DUE_DAYS + 1}+ days)", len(late), hint=_lakh(late["amount_n"].sum()), tone="alert", id="late"),
         kpi(f"{LIMIT_DAYS + 1}+ days: at risk", len(past), hint=_lakh(past["amount_n"].sum()), tone="alert", id="past"),
-        kpi("Paid today", len(paid_t), hint=_lakh(paid_t["amount_n"].sum()), id="paid_today"),
+        kpi("Paid today", len(paid_t), hint=_lakh(paid_t["part_paid_n"].where(paid_t["part_paid_n"] > 0, paid_t["amount_n"]).sum()), id="paid_today"),
     ]
     bp = boxes[boxes["state"] == "pending"]
     buckets = [{"key": k, "label": lab, "count": int((bp["bucket"] == k).sum()),
